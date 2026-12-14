@@ -1,0 +1,57 @@
+<!doctype html><html><head><meta charset=utf-8><title>Version review</title>
+<script src="/static/waveform.js"></script>
+<style>
+body{font:15px system-ui;margin:0;background:#111;color:#eee}
+#bar{padding:10px 16px;background:#1c1c1c;position:sticky;top:0}
+#card{max-width:900px;margin:24px auto;padding:20px;background:#1a1a1a;border-radius:10px}
+h2{margin:0 0 4px} .sub{color:#9ab;margin-bottom:18px}
+.lane{margin:14px 0} .lbl{display:flex;justify-content:space-between;color:#bcd;margin-bottom:4px;font-size:13px}
+.wave{background:#0c0c0c;border-radius:6px}
+button{font:15px system-ui;padding:9px 16px;border:0;border-radius:7px;color:#fff;cursor:pointer;margin-right:8px}
+.play{background:#345} .yes{background:#2a7d3f} .no{background:#9a2f2f} .skip{background:#555}
+#apply{background:#b5840a} #done{text-align:center;margin-top:60px;font-size:20px}
+.current .wave{outline:1px solid #663} .fuller .wave{outline:1px solid #284}
+</style></head><body>
+<div id=bar><b>Fuller-version review</b> &nbsp; <span id=prog></span>
+&nbsp;|&nbsp; approved <b id=ay>0</b> &nbsp; rejected <b id=an>0</b>
+&nbsp;|&nbsp; <button id=apply>Apply approved (swap)</button></div>
+<div id=card></div>
+<script>
+let q=[],i=0,ws1,ws2,ay=0,an=0;
+const $=s=>document.querySelector(s);
+async function load(){q=await (await fetch('/api/queue')).json();render();}
+function render(){
+ if(i>=q.length){$('#card').innerHTML='<div id=done>Done — '+ay+' approved, '+an+' rejected.<br>Click <b>Apply approved (swap)</b> to swap them in.</div>';$('#prog').textContent=q.length+' / '+q.length;return;}
+ const t=q[i];$('#prog').textContent=(i+1)+' / '+q.length;
+ $('#card').innerHTML=`<h2>${esc(t.artist)} — ${esc(t.title)}</h2>
+ <div class=sub>candidate: <b>${esc(t.mix)}</b> &nbsp;·&nbsp; current ${fmt(t.cur_secs)} → candidate ${fmt(t.cand_secs)}</div>
+ <div class="lane current"><div class=lbl><span>▶ CURRENT (short version) — ${fmt(t.cur_secs)}</span><span>press J</span></div><div class=wave id=w1></div></div>
+ <div class="lane fuller"><div class=lbl><span>▶ CANDIDATE — ${fmt(t.cand_secs)}</span><span>press K</span></div><div class=wave id=w2></div></div>
+ <div style=margin-top:18px>
+  <button class=play onclick=p1()>▶ Current (J)</button>
+  <button class=play onclick=p2()>▶ Candidate (K)</button>
+  <button class=yes onclick="vote('yes')">✓ Yes — swap (Y)</button>
+  <button class=no onclick="vote('no')">✗ No — keep (N)</button>
+  <button class=skip onclick=next()>Skip (S)</button>
+ </div>`;
+ ws1=Waveform.create({container:'#w1',height:70,waveColor:'#a96',progressColor:'#fd6',url:'/audio/current/'+t.idx});
+ ws2=Waveform.create({container:'#w2',height:70,waveColor:'#6a8',progressColor:'#6fd',url:'/audio/candidate/'+t.idx});
+}
+function p1(){ws2&&ws2.pause();ws1&&ws1.playPause();}
+function p2(){ws1&&ws1.pause();ws2&&ws2.playPause();}
+function stop(){try{ws1.destroy();ws2.destroy();}catch(e){}}
+async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body||{})});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;}
+async function vote(v){const t=q[i];
+ try{await post('/api/vote',{idx:t.idx,vote:v});}catch(e){alert('vote failed: '+e.message);return;}
+ if(v=='yes'){ay++;$('#ay').textContent=ay;}else{an++;$('#an').textContent=an;}next();}
+function next(){stop();i++;render();}
+$('#apply').onclick=async()=>{$('#apply').textContent='Applying…';
+ try{const r=await post('/api/apply');$('#apply').textContent='Applied '+r.swapped+' (reload to refresh)';}
+ catch(e){$('#apply').textContent='Apply failed: '+e.message;}};
+function fmt(s){return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');}
+// escapes for text AND attribute contexts: tags and folder names are untrusted
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+document.onkeydown=e=>{const k=e.key.toLowerCase();if(k=='j')p1();else if(k=='k')p2();else if(k=='y')vote('yes');else if(k=='n')vote('no');else if(k=='s')next();};
+load();
+</script></body></html>
