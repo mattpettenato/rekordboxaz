@@ -362,19 +362,32 @@ def build_quality_manifest(
 
 
 def collect_extended_paths(root: Path) -> list[Path]:
-    """Files the swap engine put in place, from every `_replaced/**/restore.json`.
+    """Swapped-in files still in effect, from every `_replaced/**/restore.json`.
 
-    Deduped by filename, so a track swapped in several playlists appears once.
+    Only a completed swap counts: once a swap is restored or rolled back, its
+    `new_path` holds the original again, or nothing. A journal with no status
+    predates statuses, and only a completed swap wrote one. A file that resolves
+    outside `root` is skipped, since a copied or moved library keeps journals
+    naming the library it came from and a symlink can lead anywhere. Deduped by
+    filename, so a track swapped in several playlists appears once.
     """
+    root = Path(root)
+    inside = root.resolve()
     found: dict[str, Path] = {}
-    for restore in Path(root).rglob("restore.json"):
+    for restore in root.rglob("restore.json"):
         if "_replaced" not in restore.parts:
             continue
         try:
-            new_path = Path(json.loads(restore.read_text(encoding="utf-8")).get("new_path", ""))
-        except (OSError, json.JSONDecodeError):
+            record = json.loads(restore.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # unreadable, not UTF-8, or not JSON
             continue
-        if new_path.name and new_path.exists():
+        if not isinstance(record, dict) or record.get("status", "complete") != "complete":
+            continue
+        raw = record.get("new_path")
+        if not isinstance(raw, str):
+            continue
+        new_path = Path(raw)
+        if new_path.is_file() and new_path.resolve().is_relative_to(inside):
             found.setdefault(new_path.name, new_path)
     return sorted(found.values())
 

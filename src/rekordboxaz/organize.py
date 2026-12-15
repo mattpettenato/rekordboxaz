@@ -5,14 +5,19 @@ is idempotent: a file already in the right place is left alone. A file moves
 within the `organized/` tree it is already in, so per-playlist folders stay
 separate.
 
-Analysis sidecars (`<audio>.analysis*.json`) follow their audio file, affected
-`playlist.json` manifests are rewritten to the new paths, and emptied genre and
-artist directories are removed.
+Analysis sidecars (`<audio>.analysis[.<tag>].json`) follow their audio file,
+affected `playlist.json` manifests are rewritten to the new paths, and emptied
+genre and artist directories are removed. Nothing is overwritten: a taken
+destination gets a `_dup` name instead.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
+import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +28,7 @@ from .library import (
     organized_root_of,
     sanitize_folder_name,
 )
+from .sidecars import sidecars_of
 from .tags import read_tags
 
 UNKNOWN_GENRE = "Unknown"
@@ -42,7 +48,7 @@ def plan_moves(root: Path, genre_override: dict[Path, str] | None = None) -> lis
     """
     overrides = {Path(p).resolve(): g for p, g in (genre_override or {}).items()}
     moves: list[Move] = []
-    for path in iter_organized_audio_files(Path(root)):
+    for path in sorted(iter_organized_audio_files(Path(root))):
         tree = organized_root_of(path)
         if tree is None:
             continue
@@ -54,36 +60,84 @@ def plan_moves(root: Path, genre_override: dict[Path, str] | None = None) -> lis
     return moves
 
 
-def _sidecars(path: Path) -> list[Path]:
-    return sorted(path.parent.glob(f"{path.name}.analysis*.json"))
-
-
 def apply_moves(root: Path, moves: list[Move], dry_run: bool = False) -> list[Move]:
     """Carry out `moves`, then repair manifests and prune empty directories.
 
-    Returns the moves that were made (all of them, when `dry_run` is set).
-    A destination that is already taken gets a `_dup` suffix rather than being
-    overwritten.
+    Returns the moves made, each with the destination it got. A dry run
+    returns the same list and changes nothing. When the audio or any of its
+    sidecars would land on a name that is taken, on disk or by an earlier move,
+    the next free `_dup` name is used. A move that a symlinked folder would
+    carry out of its `organized/` tree is skipped.
     """
+    planned = _reserve(moves)
     if dry_run:
-        return list(moves)
+        return planned
 
     done: list[Move] = []
-    for move in moves:
-        if not move.src.exists():
+    for move in planned:
+        renames = [(move.src, move.dest), *_sidecar_renames(move.src, move.dest)]
+        # ponytail: check-then-rename leaves a race with other processes; FAT and
+        # exFAT USB drives have no no-replace rename to close it.
+        if any(os.path.lexists(target) for _, target in renames):
             continue
-        dest = move.dest
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            dest = dest.with_name(f"{dest.stem}_dup{dest.suffix}")
-        move.src.replace(dest)
-        for sidecar in _sidecars(move.src):
-            sidecar.replace(dest.parent / sidecar.name.replace(move.src.name, dest.name, 1))
-        done.append(Move(src=move.src, dest=dest))
+        move.dest.parent.mkdir(parents=True, exist_ok=True)
+        for src, target in renames:
+            src.replace(target)
+        done.append(move)
 
     _rewrite_manifests(Path(root), {m.src.resolve(): m.dest for m in done})
     _prune_empty_dirs(Path(root))
     return done
+
+
+def _reserve(moves: list[Move]) -> list[Move]:
+    """The moves that can happen, each given a destination no file holds or will hold.
+
+    Walks the batch in order, so a path an earlier move vacates is free again
+    and a path an earlier move fills is not.
+    """
+    claimed: set[str] = set()
+    vacated: set[Path] = set()
+
+    def is_free(path: Path) -> bool:
+        return _claim_key(path) not in claimed and (path in vacated or not os.path.lexists(path))
+
+    planned: list[Move] = []
+    for move in moves:
+        if move.src in vacated or not move.src.exists() or _leaves_tree(move):
+            continue
+        for dest in _dup_names(move.dest):
+            renames = [(move.src, dest), *_sidecar_renames(move.src, dest)]
+            if all(is_free(target) for _, target in renames):
+                break
+        claimed.update(_claim_key(target) for _, target in renames)
+        vacated.update(src for src, _ in renames)
+        planned.append(Move(src=move.src, dest=dest))
+    return planned
+
+
+def _claim_key(path: Path) -> str:
+    """Case- and normalization-blind, so names that collide on macOS or FAT also collide here."""
+    return unicodedata.normalize("NFC", str(path)).casefold()
+
+
+def _dup_names(dest: Path) -> Iterator[Path]:
+    """`dest`, then `<stem>_dup<suffix>`, `<stem>_dup2<suffix>`, and so on."""
+    yield dest
+    yield dest.with_name(f"{dest.stem}_dup{dest.suffix}")
+    for n in itertools.count(2):
+        yield dest.with_name(f"{dest.stem}_dup{n}{dest.suffix}")
+
+
+def _sidecar_renames(src: Path, dest: Path) -> list[tuple[Path, Path]]:
+    """Each sidecar of `src`, paired with its name beside `dest`."""
+    return [(sidecar, dest.with_name(dest.name + sidecar.name[len(src.name) :])) for sidecar in sidecars_of(src)]
+
+
+def _leaves_tree(move: Move) -> bool:
+    """True when a symlinked folder would carry `move.dest` out of `move.src`'s organized tree."""
+    tree = organized_root_of(move.src)
+    return tree is None or not move.dest.parent.resolve().is_relative_to(tree.resolve())
 
 
 def _rewrite_manifests(root: Path, moved: dict[Path, Path]) -> None:

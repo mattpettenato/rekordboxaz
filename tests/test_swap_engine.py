@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from urllib.parse import quote
 
@@ -270,6 +271,29 @@ def test_an_unreadable_manifest_aborts_before_anything_moves(tmp_path):
     assert snapshot(root) == before  # including the untouched existing export
 
 
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions that bind this user")
+@pytest.mark.parametrize(
+    ("locked", "mode"),
+    [("staged", 0o000), ("original", 0o000), ("library root", 0o555), ("playlist directory", 0o555)],
+)
+def test_a_permission_error_before_the_journal_is_a_refusal(tmp_path, locked, mode):
+    """`execute_swap` returns a refusal for an ordinary error; it does not raise one."""
+    root, base, old, _manifest, staged = library(tmp_path)
+    before = snapshot(root)
+    target = {"staged": staged, "original": old, "library root": root, "playlist directory": base}[locked]
+    saved = target.stat().st_mode
+    target.chmod(mode)
+    try:
+        result = swap(root, base, old, staged)
+    finally:
+        target.chmod(saved)
+
+    assert not result.ok and result.reason.startswith("refused"), result.reason
+    assert "Permission denied" in result.reason
+    assert snapshot(root) == before
+    assert swap_engine.list_swaps(root) == []  # no journal: nothing was started
+
+
 def test_without_a_library_root_the_export_is_left_stale(tmp_path):
     root, base, old, _manifest, staged = library(tmp_path)
     result = swap(root, base, old, staged, library_root=None)
@@ -408,8 +432,6 @@ def test_a_lock_left_behind_by_a_killed_process_is_taken_over(tmp_path, monkeypa
     lock.write_text('{"pid": 999999}', encoding="utf-8")
     stale = time.time() - swap_engine.STALE_LOCK_SECONDS - 60
     monkeypatch.setattr(swap_engine, "STALE_LOCK_SECONDS", 1)
-    import os
-
     os.utime(lock, (stale, stale))
 
     result = swap(root, base, old, staged)
@@ -420,6 +442,6 @@ def test_a_lock_left_behind_by_a_killed_process_is_taken_over(tmp_path, monkeypa
 
 def test_nested_locks_on_one_root_are_refused(tmp_path):
     root = tmp_path
-    with library_lock(root), pytest.raises(swap_engine.SwapLockBusy):  # noqa: PT012
+    with library_lock(root), pytest.raises(swap_engine.SwapLockBusy):
         with library_lock(root):
             pass

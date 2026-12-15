@@ -109,3 +109,84 @@ def test_existing_destination_is_not_overwritten(tmp_path, make_m4a):
 
     assert moves[0].dest.name == "t_dup.m4a"
     assert taken.read_bytes() == before
+
+
+def _three_alike(tmp_path, make_m4a):
+    """Three different recordings, all named t.m4a, all tagged for one folder, each with a sidecar."""
+    srcs = []
+    for folder, title in [("A", "One"), ("B", "Two"), ("C", "Three")]:
+        src = make_m4a(tmp_path / f"pl/organized/{folder}/Unknown/t.m4a", artist="Artist", title=title, genre="Techno")
+        src.with_name(f"{src.name}.analysis.v2.json").write_text(title, encoding="utf-8")
+        srcs.append(src)
+    return srcs
+
+
+def test_same_named_files_with_shared_tags_all_survive(tmp_path, make_m4a):
+    srcs = _three_alike(tmp_path, make_m4a)
+    audio = {src: src.read_bytes() for src in srcs}
+    analysis = {src: src.with_name(f"{src.name}.analysis.v2.json").read_text(encoding="utf-8") for src in srcs}
+    manifest = tmp_path / "pl/playlist.json"
+    manifest.write_text(json.dumps({"name": "pl", "tracks": [str(s) for s in srcs]}), encoding="utf-8")
+
+    moves = organize.organize(tmp_path)
+
+    assert sorted(m.src for m in moves) == sorted(srcs)
+    assert len({m.dest for m in moves}) == 3
+    dest_of = {m.src: m.dest for m in moves}
+    for src in srcs:
+        assert dest_of[src].read_bytes() == audio[src]
+        sidecar = dest_of[src].with_name(f"{dest_of[src].name}.analysis.v2.json")
+        assert sidecar.read_text(encoding="utf-8") == analysis[src]
+    tracks = json.loads(manifest.read_text(encoding="utf-8"))["tracks"]
+    assert tracks == [str(dest_of[src]) for src in srcs]
+
+
+def test_dry_run_reports_the_destinations_a_real_run_uses(tmp_path, make_m4a):
+    _three_alike(tmp_path, make_m4a)
+
+    planned = organize.organize(tmp_path, dry_run=True)
+
+    assert planned == organize.organize(tmp_path)
+
+
+def test_sidecar_already_at_the_destination_is_not_overwritten(tmp_path, make_m4a):
+    src = make_m4a(tmp_path / "pl/organized/Unknown/Unknown/t.m4a", artist="Artist", title="T", genre="Tech House")
+    src.with_name(f"{src.name}.analysis.v2.json").write_text("moving", encoding="utf-8")
+    stray = tmp_path / "pl/organized/Tech House/Artist/t.m4a.analysis.v2.json"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("already here", encoding="utf-8")
+
+    moves = organize.organize(tmp_path)
+
+    assert stray.read_text(encoding="utf-8") == "already here"
+    dest = moves[0].dest
+    assert dest.with_name(f"{dest.name}.analysis.v2.json").read_text(encoding="utf-8") == "moving"
+
+
+def test_sidecars_are_matched_by_literal_name(tmp_path, make_m4a):
+    folder = tmp_path / "pl/organized/House/Artist"
+    make_m4a(folder / "a.m4a", artist="Artist", title="A", genre="House")
+    mover = make_m4a(folder / "[ab].m4a", artist="Artist", title="B", genre="Techno")
+    staying = folder / "a.m4a.analysis.v2.json"
+    staying.write_text("a", encoding="utf-8")
+    (folder / "[ab].m4a.analysis.v2.json").write_text("ab", encoding="utf-8")
+
+    moves = organize.organize(tmp_path)
+
+    assert [m.src for m in moves] == [mover]
+    assert staying.read_text(encoding="utf-8") == "a"
+    moved = tmp_path / "pl/organized/Techno/Artist/[ab].m4a.analysis.v2.json"
+    assert moved.read_text(encoding="utf-8") == "ab"
+
+
+def test_never_moves_through_a_symlink_out_of_the_tree(tmp_path, make_m4a):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    tree = tmp_path / "pl/organized"
+    src = make_m4a(tree / "Unknown/Unknown/t.m4a", artist="Artist", title="T", genre="Tech House")
+    (tree / "Tech House").symlink_to(outside, target_is_directory=True)
+
+    assert organize.organize(tmp_path, dry_run=True) == []
+    assert organize.organize(tmp_path) == []
+    assert src.exists()
+    assert list(outside.iterdir()) == []

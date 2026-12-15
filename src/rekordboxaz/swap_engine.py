@@ -33,7 +33,13 @@ What this guarantees
   `ok=False` with the exact state it left behind and where the original file
   is. It never claims success it did not achieve.
 * `restore_swap` is idempotent, and refuses rather than guesses when a file
-  changed underneath it (SHA-256 compared against the journal).
+  changed underneath it (SHA-256 compared against the journal). A repeat
+  restore leaves the journal as the first one wrote it.
+* `restore_swap` acts only inside the library it is run on. A journal holds
+  absolute paths, so one in a copied or moved library still names the files of
+  the library it was written in; a journal naming any path outside the given
+  root (symlinks followed), or a quarantined file outside its own directory, is
+  refused before anything changes.
 * No audio file is deleted. The original goes to quarantine; a replacement that
   restore displaces goes to `<quarantine>/replaced_by/`. The one file this
   module ever removes is a master.xml the swap itself created, since that is
@@ -90,6 +96,7 @@ from xml.etree import ElementTree
 from .config import MANIFEST_NAME, MASTER_XML_NAME, ORGANIZED_DIRNAME
 from .library import rekordbox_location
 from .rekordbox_xml import build_master_xml
+from .sidecars import sidecars_of
 
 #: Builds a master.xml for a library root at a given path. `build_master_xml`,
 #: or a stand-in in tests.
@@ -103,7 +110,16 @@ PRIOR_XML_NAME = "master.xml.prior"
 REPLACED_BY_DIRNAME = "replaced_by"
 LOCK_NAME = ".rekordboxaz-swap.lock"
 STALE_LOCK_SECONDS = 3600
-SIDECAR_MARKER = ".analysis."
+#: Journal statuses that already record a finished undo; a repeat undo leaves them as written.
+_UNDONE = ("restored", "rolled_back")
+#: What a successful restore did, by the journal status it started from.
+_RESTORE_VERBS = {
+    "complete": "restored",
+    "pending": "rolled back",
+    "rollback_incomplete": "rolled back",
+    "restored": "already restored",
+    "rolled_back": "already rolled back",
+}
 _CHUNK = 1 << 20
 
 # The destructive steps, in the order execute_swap runs them. Named so a test can
@@ -139,8 +155,7 @@ def _checkpoint(step: str) -> None:
     """Run before each step of a swap. A no-op in production.
 
     Tests replace this to inject a failure — or a simulated hard kill — at an
-    exact point. ponytail: one seam beats threading an injection hook through
-    every step signature.
+    exact point.
     """
 
 
@@ -264,7 +279,7 @@ def container_mismatch(path: Path, suffix: str) -> str | None:
 
 
 class SwapLockBusy(RuntimeError):
-    """Another swap holds the library lock."""
+    """The library lock is held by another swap, or cannot be taken at all."""
 
 
 @contextmanager
@@ -274,7 +289,7 @@ def library_lock(root: Path) -> Iterator[Path]:
     One lock for the whole root rather than per playlist: two swaps running at
     once, each quarantining what the other just wrote, is the race this exists
     to stop. A lock left behind by a killed process is taken over once it is
-    `STALE_LOCK_SECONDS` old. ponytail: age-based staleness, not pid liveness —
+    `STALE_LOCK_SECONDS` old. Staleness is judged by age, not pid liveness:
     `os.kill(pid, 0)` terminates the process on Windows.
     """
     path = Path(root) / LOCK_NAME
@@ -296,12 +311,16 @@ def library_lock(root: Path) -> Iterator[Path]:
                 os.unlink(path)
             except OSError:  # another process took the stale lock over first
                 pass
+        except OSError as exc:  # a root that is missing or not writable: no swap can run there
+            raise SwapLockBusy(f"could not take the swap lock {path}: {exc}") from exc
     if fd is None:
         raise SwapLockBusy(f"could not take the swap lock {path}")
     try:
         try:
             os.write(fd, json.dumps({"pid": os.getpid(), "started": time.time()}).encode("utf-8"))
             os.fsync(fd)
+        except OSError as exc:
+            raise SwapLockBusy(f"could not write the swap lock {path}: {exc}") from exc
         finally:
             os.close(fd)
         yield path
@@ -347,14 +366,6 @@ def _replace_entry(tracks: list[str], old_path: Path, new_path: Path) -> list[st
 
 
 # ── swap records ────────────────────────────────────────────────────────────
-
-
-def _sidecars_for(audio: Path) -> list[Path]:
-    """Rekordbox analysis sidecars belonging to `audio` (`<name>.analysis.*`)."""
-    prefix = audio.name + SIDECAR_MARKER
-    if not audio.parent.is_dir():
-        return []
-    return sorted(p for p in audio.parent.iterdir() if p.is_file() and p.name.startswith(prefix))
 
 
 def list_swaps(root: str | Path) -> list[dict[str, Any]]:
@@ -459,8 +470,8 @@ def _undo(record: dict[str, Any], *, dry_run: bool) -> tuple[list[str], list[str
             else:
                 problems.append(f"analysis sidecar {source} is missing; {dest} was not restored")
             continue
-        if dest.exists():
-            shelve(dest, "the replacement's analysis sidecar")
+        if dest.exists() and not shelve(dest, "the replacement's analysis sidecar"):
+            continue
         # partial, not a lambda: `source` and `dest` must bind now, not at call time.
         do(f"restore analysis sidecar {dest}", partial(_move, source, dest))
 
@@ -482,7 +493,7 @@ def _undo(record: dict[str, Any], *, dry_run: bool) -> tuple[list[str], list[str
 
     actions.extend(_undo_master_xml(record, qdir, do))
 
-    if not problems and not dry_run:
+    if not problems and not dry_run and record.get("status") not in _UNDONE:
         record["status"] = "restored" if record.get("status") == "complete" else "rolled_back"
         record["restored_at"] = datetime.now().strftime("%Y-%m-%d %H%M%S")
         record_file = Path(record["record_path"])
@@ -513,14 +524,60 @@ def _undo_master_xml(record: dict[str, Any], qdir: Path, do: _DoFn) -> list[str]
     return [f"{xml_path} was not changed by this swap"]
 
 
+def _scope_violations(record: dict[str, Any], root: Path) -> list[str]:
+    """The journal fields a restore from `root` must not act on, as `field=value`.
+
+    Every library path must sit in a directory that resolves, symlinks
+    followed, inside `root`, and every quarantined file in the journal's own
+    directory. The directory is what is checked because each restore step
+    renames or replaces a directory entry and never writes through one.
+    """
+    root_r = root.resolve()
+    qdir_r = Path(record["record_path"]).parent.resolve()
+    if (qdir_r / REPLACED_BY_DIRNAME).is_symlink():
+        return [f"redirected replacement folder in {qdir_r}"]
+    sidecars = record.get("quarantined_sidecars", [])
+    if not isinstance(sidecars, list) or not all(isinstance(entry, dict) for entry in sidecars):
+        return [f"quarantined_sidecars={sidecars!r}"]
+    fields = [  # (field, value, required, belongs in the journal's own directory)
+        ("old_path", record.get("old_path"), True, False),
+        ("new_path", record.get("new_path"), True, False),
+        ("manifest_path", record.get("manifest_path"), False, False),
+        ("master_xml_path", record.get("master_xml_path"), False, False),
+        ("quarantined_file", record.get("quarantined_file"), False, True),
+    ]
+    for entry in sidecars:
+        fields.append(("sidecar original", entry.get("original"), True, False))
+        fields.append(("sidecar quarantined", entry.get("quarantined"), True, True))
+
+    bad = [] if qdir_r.is_relative_to(root_r) else [f"record_path={record['record_path']!r}"]
+    for name, value, required, in_journal_dir in fields:
+        if value is None and not required:
+            continue
+        path = Path(value) if isinstance(value, str) else None
+        if path is None or not path.is_absolute() or path.name in ("", "..") or path.is_symlink():
+            bad.append(f"{name}={value!r}")
+            continue
+        try:
+            parent = path.parent.resolve()
+        except (OSError, RuntimeError):  # a symlink loop (RuntimeError before Python 3.13)
+            bad.append(f"{name}={value!r}")
+            continue
+        if not (parent == qdir_r if in_journal_dir else parent.is_relative_to(root_r)):
+            bad.append(f"{name}={value!r}")
+    return bad
+
+
 def restore_swap(root: str | Path, swap_id: str, *, dry_run: bool = False) -> SwapResult:
     """Undo the swap with id `swap_id`, found by scanning `root`.
 
     Works on a swap that completed and on one whose journal says it never did
     (an interrupted swap is rolled back). Byte-exact: the original file is moved
     back from quarantine, so the bytes are the same bytes. Idempotent — running
-    it twice reports the second run as already restored. Refuses, changing
-    nothing, when a file does not match its recorded SHA-256.
+    it twice reports the second run as already restored and leaves the journal
+    as the first run wrote it. Refuses, changing nothing, when a file does not
+    match its recorded SHA-256, or when the journal names a path outside `root`
+    or a quarantined file outside the journal's own directory.
     """
     root = Path(root)
     matches = [r for r in list_swaps(root) if r.get("swap_id") == swap_id]
@@ -534,8 +591,18 @@ def restore_swap(root: str | Path, swap_id: str, *, dry_run: bool = False) -> Sw
     record = matches[0]
     if record.get("status") == "unreadable":
         return SwapResult(False, f"refused: {record['record_path']} is unreadable: {record.get('note')}")
+    outside = _scope_violations(record, root)
+    if outside:
+        return SwapResult(
+            False,
+            f"refused: {record['record_path']} names paths outside {root} (symlinks followed) or outside its own "
+            f"quarantine directory: {', '.join(outside)}. A copied or moved library keeps the paths of the library "
+            f"it came from; restore it from there. Nothing was changed.",
+        )
 
-    was = record.get("status")
+    was = record["status"]
+    if not isinstance(was, str) or was not in _RESTORE_VERBS:
+        return SwapResult(False, f"refused: invalid swap status in {record['record_path']}")
     try:
         with library_lock(root):
             actions, problems = _undo(record, dry_run=dry_run)
@@ -551,7 +618,7 @@ def restore_swap(root: str | Path, swap_id: str, *, dry_run: bool = False) -> Sw
             swap_id=swap_id,
             notes=actions,
         )
-    verb = "would restore" if dry_run else ("rolled back" if was == "pending" else "restored")
+    verb = "would restore" if dry_run else _RESTORE_VERBS[was]
     note = " (this swap had never completed)" if was == "pending" else ""
     return SwapResult(True, f"{verb} {swap_id}{note}", new_path=Path(record["old_path"]),
                       quarantine_dir=qdir, swap_id=swap_id, notes=actions)  # fmt: skip
@@ -641,26 +708,33 @@ def execute_swap(
     manifest_path = base / MANIFEST_NAME
     lib_root = Path(library_root) if library_root else None
     master_xml = lib_root / MASTER_XML_NAME if lib_root else None
-    same_path = new_path.resolve() == old_path.resolve()
-
-    if not staged_file.is_file():
-        return SwapResult(False, f"refused: staged file missing: {staged_file}")
-    if not old_path.is_file():
-        return SwapResult(False, f"refused: nothing to replace at {old_path}")
-    mismatch = container_mismatch(staged_file, new_path.suffix)
-    if mismatch:
-        return SwapResult(
-            False,
-            f"refused: {mismatch}. Remux or transcode the candidate to match, or rename the destination — a swap "
-            f"never writes bytes the filename contradicts. (Renaming changes the Location Rekordbox keys its "
-            f"analysis and cues on, so the file would be re-analyzed.)",
-        )
-    if not same_path and new_path.exists():
-        return SwapResult(
-            False,
-            f"refused: {new_path} already exists and is not the file being replaced; "
-            f"move it aside first (nothing is overwritten here)",
-        )
+    try:
+        scope = (lib_root or base).resolve()
+        if not all(p.resolve().is_relative_to(scope) for p in (base, old_path, new_path, manifest_path)):
+            return SwapResult(False, "refused: swap paths outside the selected library")
+        if (base / QUARANTINE_DIRNAME).is_symlink() or old_path.is_symlink() or new_path.is_symlink():
+            return SwapResult(False, "refused: redirected track or quarantine")
+        same_path = new_path.resolve() == old_path.resolve()
+        if not staged_file.is_file():
+            return SwapResult(False, f"refused: staged file missing: {staged_file}")
+        if not old_path.is_file():
+            return SwapResult(False, f"refused: nothing to replace at {old_path}")
+        mismatch = container_mismatch(staged_file, new_path.suffix)
+        if mismatch:
+            return SwapResult(
+                False,
+                f"refused: {mismatch}. Remux or transcode the candidate to match, or rename the destination — a "
+                f"swap never writes bytes the filename contradicts. (Renaming changes the Location Rekordbox keys "
+                f"its analysis and cues on, so the file would be re-analyzed.)",
+            )
+        if not same_path and new_path.exists():
+            return SwapResult(
+                False,
+                f"refused: {new_path} already exists and is not the file being replaced; "
+                f"move it aside first (nothing is overwritten here)",
+            )
+    except OSError as exc:  # unreadable or inaccessible: nothing has been touched yet
+        return SwapResult(False, f"refused: {exc}")
     try:
         prior_tracks = _load_tracks(manifest_path)
     except (OSError, ValueError) as exc:
@@ -744,33 +818,38 @@ def _swap_locked(
     candidate_url: str,
 ) -> SwapResult:
     """The journalled, destructive part of a swap. Runs under the library lock."""
-    sidecars = _sidecars_for(old_path)
-    record = {
-        "swap_id": swap_id,
-        "status": "pending",
-        "swapped_at": stamped,
-        "old_path": str(old_path),
-        "new_path": str(new_path),
-        "same_path": same_path,
-        "quarantined_file": str(qdir / old_path.name),
-        "quarantined_sidecars": [{"original": str(p), "quarantined": str(qdir / p.name)} for p in sidecars],
-        "old_sha256": sha256_file(old_path),
-        "new_sha256": sha256_file(staged_file),
-        "staged_file": str(staged_file),
-        "manifest_path": str(manifest_path) if prior_tracks is not None else None,
-        "manifest_updated": manifest_change,
-        "prior_tracks": prior_tracks,
-        "master_xml_path": str(master_xml) if master_xml else None,
-        "master_xml_existed_before": bool(master_xml and master_xml.exists()),
-        "master_xml_sha256_after": None,
-        "stale_analysis": same_path,
-        "reason": reason,
-        "candidate_url": candidate_url,
-        "record_path": str(qdir / RECORD_NAME),
-    }
     notes: list[str] = []
-    qdir.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(qdir / RECORD_NAME, record)  # the journal, before anything destructive
+    try:
+        sidecars = sidecars_of(old_path)
+        record = {
+            "swap_id": swap_id,
+            "status": "pending",
+            "swapped_at": stamped,
+            "old_path": str(old_path),
+            "new_path": str(new_path),
+            "same_path": same_path,
+            "quarantined_file": str(qdir / old_path.name),
+            "quarantined_sidecars": [{"original": str(p), "quarantined": str(qdir / p.name)} for p in sidecars],
+            "old_sha256": sha256_file(old_path),
+            "new_sha256": sha256_file(staged_file),
+            "staged_file": str(staged_file),
+            "manifest_path": str(manifest_path) if prior_tracks is not None else None,
+            "manifest_updated": manifest_change,
+            "prior_tracks": prior_tracks,
+            "master_xml_path": str(master_xml) if master_xml else None,
+            "master_xml_existed_before": bool(master_xml and master_xml.exists()),
+            "master_xml_sha256_after": None,
+            "stale_analysis": same_path,
+            "reason": reason,
+            "candidate_url": candidate_url,
+            "record_path": str(qdir / RECORD_NAME),
+        }
+        if qdir.resolve() != qdir.absolute():
+            return SwapResult(False, "refused: redirected quarantine")
+        qdir.mkdir(parents=True, exist_ok=False)
+        _write_json_atomic(qdir / RECORD_NAME, record)  # the journal, before anything destructive
+    except OSError as exc:  # nothing has moved yet: a refusal, not a rollback
+        return SwapResult(False, f"refused: {exc}")
     _fsync_dir(qdir.parent)
 
     def quarantine_old() -> None:
@@ -837,10 +916,10 @@ def _swap_locked(
         return SwapResult(False, message, quarantine_dir=qdir, swap_id=swap_id, notes=problems)
 
     if same_path:
+        if sidecars:
+            notes.append(f"Moved analysis sidecars into {qdir}.")
         notes.append(
-            "Rekordbox keys its analysis on the file location, which did not change: the analysis sidecars moved "
-            f"into {qdir}, so re-analyze this track in Rekordbox (cues stored in Rekordbox's own database are "
-            "not touched by this tool)"
+            "The file location is unchanged. Please re-analyze the track in Rekordbox. Existing cues are unchanged."
         )
     return SwapResult(
         True,

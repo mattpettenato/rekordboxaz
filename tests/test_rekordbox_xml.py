@@ -197,6 +197,47 @@ def test_extended_xml_reads_restore_manifests(tmp_path):
     ET.parse(tmp_path / rekordbox_xml.EXTENDED_XML_NAME)
 
 
+def _journal(path: Path, **record: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_extended_paths_list_only_swaps_still_in_effect(tmp_path):
+    """A restored or rolled-back swap put the original back; it is not an extended mix."""
+    replaced = tmp_path / "pl/_replaced/2026-01-01"
+    in_effect = {}
+    for status in ("complete", None, "pending", "restored", "rolled_back", "rollback_incomplete"):
+        track = _audio(tmp_path / f"pl/organized/House/A/A - {status}.m4a")
+        fields = {"new_path": str(track)} | ({"status": status} if status else {})
+        _journal(replaced / f"{status}/restore.json", **fields)
+        in_effect[status] = track
+
+    # No status is a journal written before statuses existed, which only a completed swap wrote.
+    assert rekordbox_xml.collect_extended_paths(tmp_path) == sorted([in_effect["complete"], in_effect[None]])
+
+
+def test_extended_paths_stay_inside_the_library(tmp_path):
+    library = tmp_path / "library"
+    outside = _audio(tmp_path / "elsewhere/A - Long.m4a")
+    link = library / "pl/organized/House/A/A - Linked.m4a"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside)
+    replaced = library / "pl/_replaced/2026-01-01"
+    _journal(replaced / "1/restore.json", status="complete", new_path=str(outside))  # a copied library's journal
+    _journal(replaced / "2/restore.json", status="complete", new_path=str(link))  # inside, but only by a symlink
+
+    assert rekordbox_xml.collect_extended_paths(library) == []
+
+
+@pytest.mark.parametrize("content", [b"[]", b'{"new_path": 7}', b"\xff\xfe not text", b"{not json"])
+def test_extended_paths_skip_a_journal_they_cannot_use(tmp_path, content):
+    journal = tmp_path / "pl/_replaced/2026-01-01/1/restore.json"
+    journal.parent.mkdir(parents=True)
+    journal.write_bytes(content)
+
+    assert rekordbox_xml.collect_extended_paths(tmp_path) == []
+
+
 def test_quality_manifest_without_matches_raises(tmp_path):
     _audio(tmp_path / "pl/organized/House/A/A - X.m4a")
     with pytest.raises(FileNotFoundError):
