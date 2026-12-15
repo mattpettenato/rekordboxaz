@@ -352,3 +352,36 @@ def test_stub_rebuild_matches_what_the_engine_validates(tmp_path):
     out = root / "x.xml"
     stub_rebuild(root, out)
     assert swap_engine._validate_master_xml(out, old) == []
+
+
+def test_swap_does_not_quarantine_another_song_as_analysis(tmp_path):
+    root, base, old, _, staged = library(tmp_path)
+    other = old.with_name(old.name + ".analysis.final.mp3")
+    other.write_bytes(b"another recording")
+    result = swap(root, base, old, staged)
+    assert result.ok
+    assert other.read_bytes() == b"another recording"
+    assert not list_swaps(root)[0]["quarantined_sidecars"]
+
+
+def test_swap_refuses_a_redirected_quarantine(tmp_path):
+    root, base, old, _, staged = library(tmp_path)
+    outside = tmp_path / "external"
+    outside.mkdir()
+    (base / "_replaced").symlink_to(outside, target_is_directory=True)
+    before = snapshot(root)
+    assert not swap(root, base, old, staged).ok
+    assert snapshot(root) == before
+    assert not list(outside.iterdir())
+
+
+def test_restore_refuses_a_redirected_replacement_folder(tmp_path):
+    root, base, old, _, staged = library(tmp_path)
+    result = swap(root, base, old, staged)
+    outside = tmp_path / "external"
+    outside.mkdir()
+    (result.quarantine_dir / "replaced_by").symlink_to(outside, target_is_directory=True)
+    before = snapshot(root)
+    assert not restore_swap(root, result.swap_id).ok
+    assert snapshot(root) == before
+    assert not list(outside.iterdir())
