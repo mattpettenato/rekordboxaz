@@ -93,8 +93,8 @@
     <dt>The original is moved, never overwritten.</dt>
     <dd>The swap moves the old file into <code>_replaced/&lt;date&gt;/&lt;HHMMSS-uuid&gt;/</code> next to a <code>restore.json</code> holding both paths and the manifest's prior track list. That folder sits outside <code>organized/</code>, so no library walker ever picks the old file up as a second copy.</dd>
 
-    <dt>A person approves the swap.</dt>
-    <dd>A confirmed fingerprint match can swap. Uncertain matches need a listening review. The tool refuses rejected or unverified files. Automatic swapping is off by default.</dd>
+    <dt>You choose when to swap.</dt>
+    <dd>By default, only approved tracks can swap. With automatic swapping enabled, a confirmed fingerprint, matching version, expected length and passing quality checks are all required. Uncertain matches still need a listening review.</dd>
 
     <dt>The fingerprint check has a known blind spot.</dt>
     <dd>It can tell you that the library file appears as one contiguous region inside the candidate and that the candidate holds material the library file does not explain, which is what catches a looped or padded copy. It cannot separate audio reshuffled into chunks shorter than its 20-frame reuse window (about 2.5 seconds) from genuinely new material. That limit is why review exists.</dd>

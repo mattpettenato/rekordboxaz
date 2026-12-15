@@ -7,8 +7,9 @@ from a larger private tool; acquiring audio is out of scope here.
 
 Built for and used on my own DJ library.
 
-**Demo:** DEMO_URL — listen to three full tracks by Matt Pettenato, tag the ones you'd keep,
-and walk through a simulated file replacement. Everything runs in your browser.
+**Try the demo locally.** Open [site/index.html](site/index.html) in your browser from a local
+copy of the repo. Listen to three full tracks by Matt Pettenato, tag the ones you’d keep,
+and walk through a simulated file replacement. No Python setup or sign-in required.
 
 ![The demo playing Move With Me, with a seekable waveform, review controls and three tracks in the crate](docs/crate.png)
 
@@ -36,13 +37,15 @@ flowchart TD
   A[library file already on disk] --> C
   B[candidate replacement file] --> C
   C[quality check then fingerprint alignment] --> D{verdict}
-  D -->|confirmed| F
+  D -->|confirmed| K{Approved or eligible with --auto enabled?}
+  K -->|yes| F
+  K -->|no| L[Wait for approval]
   D -->|uncertain| E[human review in the local UI]
   D -->|rejected or no fingerprint| R["refused unless --force"]
   E -->|approved| F
   E -->|rejected| R
   F[journal written first] --> G[original moved to _replaced quarantine]
-  G --> H[replacement written, manifest rewritten]
+  G --> H[replacement written at the original path]
   H --> I[master.xml rebuilt]
   I --> J[extended restore puts the original back]
 ```
@@ -77,14 +80,13 @@ chunks shorter than `MIN_REUSE_RUN` cannot be distinguished from genuinely new m
 contiguity, and per-frame matching does not help — the fingerprint space is dense enough that any
 single frame has a close neighbour. A candidate assembled from sub-2.5 s shuffled
 fragments therefore passes the acoustic gate. It is also an acoustic test only: it says nothing
-about which master, mix or pressing a file came from. That is why the separate lineage check
-(which, with a Beatport token, rejects a candidate whose embedded ISRC differs from Beatport's)
-and the review queue exist, and why automatic swapping is off by default.
+about which master, mix or pressing a file came from. During `extended find`, the lineage check
+rejects a candidate when its embedded ISRC and the Beatport ISRC are both present and differ.
+Automatic swapping is off by default.
 
 ## Why the swap is reversible
 
-`src/rekordboxaz/swap_engine.py` holds the only destructive action in the tool, and its module
-docstring states the guarantees the tests check.
+[`swap_engine.py`](src/rekordboxaz/swap_engine.py) handles file replacement and recovery.
 
 - **Refuse before touching anything.** Missing staged file, a container family that contradicts the
   destination extension, an occupied destination, an unreadable manifest, or another swap holding
@@ -158,17 +160,30 @@ Configuration comes from the CLI, then the environment, then a documented defaul
 only to match against local files and order the exported playlist, and does not play, fetch or
 store Spotify audio or write Spotify metadata into files.
 
-**Beatport:** Beatport-backed commands need a Beatport API access token supplied via
-`BEATPORT_ACCESS_TOKEN`. The project does not provide one; everything else works without it.
+**Beatport credentials.** Set `BEATPORT_ACCESS_TOKEN` for `genres`, `extended audit --by-duration`
+and `extended find`. Finding a replacement requires a token even when the candidate is on disk.
+If a version lookup fails during `find`, the track stays pending. Run `extended find` again to retry.
 
-A run, in order:
+Start with a copy of your library. You can organize it, review tracks with `curate` and export
+playlists without a token. Start with files under `~/dj/<playlist>/organized/`. The scanner
+skips symbolic links. Close the curation server with Ctrl+C before running the next command.
 
 ```bash
-rekordboxaz --root ~/dj organize --dry-run           # see the moves first
+rekordboxaz --root ~/dj organize --dry-run
 rekordboxaz --root ~/dj organize
+rekordboxaz --root ~/dj curate
+rekordboxaz --root ~/dj xml master
+```
+
+For replacements, set `REKORDBOXAZ_CANDIDATES_DIR` to a folder of local files and supply
+your Beatport token. The review page lists uncertain fingerprint matches. To approve a
+confirmed candidate, use `extended review --approve` with its library path.
+
+```bash
 rekordboxaz --root ~/dj extended audit               # queue short-version suspects
-rekordboxaz --root ~/dj extended find                # gate candidates, record verdicts
-rekordboxaz --root ~/dj review                       # local UI: listen, vote
+rekordboxaz --root ~/dj extended find                # requires a Beatport token
+rekordboxaz --root ~/dj extended review              # list the queue
+rekordboxaz --root ~/dj review                       # listen and vote on uncertain matches
 rekordboxaz --root ~/dj extended apply --dry-run     # the planned swaps, nothing changed
 rekordboxaz --root ~/dj extended apply
 rekordboxaz --root ~/dj extended restore --list      # undo one by id if needed
@@ -236,8 +251,8 @@ nox -s lint          # ruff format --check, ruff check, mypy, hygiene guard, com
 pytest
 ```
 
-Measured with `python -m pytest -q` on Python 3.14 in this checkout: **428 passed**, 89% line
-coverage. CI runs lint, the suite on Python 3.10 and 3.13 with `ffmpeg` and `libchromaprint-tools`
+Run `python -m pytest -q` for the current test count and line coverage. The suite requires at least
+85% coverage. CI runs lint, the suite on Python 3.10 and 3.13 with `ffmpeg` and `libchromaprint-tools`
 installed, and `pip-audit --strict`. Integration tests that need `ffmpeg` or `fpcalc` skip
 themselves when the binary is absent.
 
@@ -287,7 +302,7 @@ src/rekordboxaz/
   config.py          path resolution: CLI option, then environment, then default
   audio_identity.py  structural Chromaprint gate; pure frame logic plus an fpcalc wrapper
   audio_quality.py   floor, upscale, integrity and relative-downgrade checks
-  swap_engine.py     the one destructive action: journal-first, reversible file replacement
+  swap_engine.py     journal-first, reversible file replacement
   extended.py        the five-stage short-version pipeline and its queue database
   library.py         filesystem rules for an organized/<Genre>/<Artist>/ library
   normalize.py       track-identity normalization; loose keys plus preserved version tags
@@ -316,8 +331,6 @@ The code is available under the [MIT license](LICENSE). The recordings in `site/
 are separate from the code license. **Matt Pettenato** is the artist on *Move With Me*,
 *Stay for the Rhythm* and *Stay in Motion*, created with Suno.
 Repository: <https://github.com/mattpettenato/rekordboxaz>
-
-Extracted from a larger private tool; acquiring audio is out of scope here.
 
 Not affiliated with or endorsed by AlphaTheta / Pioneer DJ, Rekordbox, Spotify or Beatport. Those
 names are trademarks of their respective owners.

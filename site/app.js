@@ -118,15 +118,13 @@
 
   /* Mirror of the quality gate's pure checks in audio_quality.py. */
   function quality(cand, lib) {
-    if (cand.bitrate < QU.MIN_BITRATE)
-      return { r: 'rejected', why: 'below the lossy floor (' + cand.bitrate + ' < ' + QU.MIN_BITRATE + ' bits/sec)' };
     if (cand.sampleRate < QU.MIN_SAMPLE_RATE)
       return { r: 'rejected', why: 'sample rate under ' + QU.MIN_SAMPLE_RATE + ' Hz' };
-    if (cand.rolloffHz < QU.SPECTRAL_MIN_HZ)
+    if (cand.bitrate >= QU.MIN_BITRATE && cand.rolloffHz < QU.SPECTRAL_MIN_HZ)
       return { r: 'rejected', why: 'spectral rolloff ' + cand.rolloffHz + ' Hz under ' + QU.SPECTRAL_MIN_HZ + ' Hz — claims a bitrate it does not have' };
     if (cand.bitrate < QU.DOWNGRADE_TOL * lib.bitrate)
       return { r: 'uncertain', why: 'a downgrade on the library file (' + kbps(cand.bitrate) + ' against ' + kbps(lib.bitrate) + ', tolerance ' + QU.DOWNGRADE_TOL + ') — review, never automatic' };
-    return { r: 'confirmed', why: 'clears the floor and is no downgrade on the library file' };
+    return { r: 'confirmed', why: 'meets the sample rate and spectrum checks with no bitrate downgrade' };
   }
 
   /* ── waveform-ish strip drawing ─────────────────────────────────────── */
@@ -250,7 +248,7 @@
   });
 
   /* ── walkthrough ────────────────────────────────────────────────────── */
-  var S = { step: 0, trackId: 't01', candId: 'a', dryRun: false, restored: false };
+  var S = { step: 0, trackId: 't01', candId: 'a', dryRun: false, swap: 'none' };
   var STEPS = [
     { key: 'pick',    label: 'Pick',    render: stepPick },
     { key: 'verify',  label: 'Verify',  render: stepVerify },
@@ -266,7 +264,13 @@
     for (var i = 0; i < list.length; i++) if (list[i].id === S.candId) return list[i];
     return list[0];
   }
-  function newName() { return cur().artist + ' - ' + curCand().name; }
+  function filename() { return cur().artist + ' - ' + cur().title + '.m4a'; }
+
+  function decision(t, c) {
+    var fingerprint = classify(c, t), audio = quality(c, t);
+    if (fingerprint.r === 'rejected' || audio.r === 'confirmed') return fingerprint;
+    return audio;
+  }
 
   function stepPick() {
     var h = '<h3 class="steptitle">Choose a track</h3>';
@@ -290,7 +294,7 @@
 
   function stepVerify() {
     var t = cur(), list = CANDS[t.id], c = curCand();
-    var q = quality(c, t), v = classify(c, t);
+    var q = quality(c, t), v = classify(c, t), result = decision(t, c);
     var extra = c.ms - t.ms;
     var floor = Math.max(ID.EXTRA_MIN_MS, Math.round(ID.EXTRA_MIN_FRAC * t.ms));
 
@@ -309,7 +313,7 @@
          stripSVG(t.ms, c.ms, c.spans, c.primary,
            'library file  ' + mmss(t.ms), 'candidate  ' + mmss(c.ms)) + '</svg>';
 
-    h += '<p style="margin:.9rem 0 0"><span class="verdict ' + v.r + '">' + v.r + '</span></p>';
+    h += '<p style="margin:.9rem 0 0"><span class="verdict ' + result.r + '">' + (result.r === 'uncertain' ? 'review' : result.r) + '</span></p>';
     h += '<p class="rule-line">' + esc(v.why) + '<br><em>quality: ' + esc(q.why) + '</em></p>';
 
     h += '<div class="facts">' +
@@ -318,7 +322,7 @@
       row('extra length', '+' + extra + ' ms (min ' + floor + ')') +
       row('length ratio', (c.ms / t.ms).toFixed(2) + 'x (max ' + ID.EXTRA_MAX_RATIO + 'x)') +
       row('novel content', '~' + c.novelMs + ' ms (min ' + ID.NOVELTY_MIN_MS + ')') +
-      row('bitrate', kbps(c.bitrate) + ' (floor ' + kbps(QU.MIN_BITRATE) + ')') +
+      row('bitrate', kbps(c.bitrate) + ' (original ' + kbps(t.bitrate) + ')') +
       row('sample rate', c.sampleRate + ' Hz (floor ' + QU.MIN_SAMPLE_RATE + ')') +
       row('spectral rolloff', c.rolloffHz + ' Hz (min ' + QU.SPECTRAL_MIN_HZ + ')') +
       '</div>';
@@ -341,7 +345,7 @@
     var t = cur();
     return '<div><h4>before</h4><div class="tree">crate/\n' +
       '  organized/' + esc(t.genre) + '/' + esc(t.artist) + '/\n' +
-      '    ' + esc(t.artist + ' - ' + t.title + '.m4a') + '\n' +
+      '    ' + esc(filename()) + '\n' +
       '<i>      ' + mmss(t.ms) + ' &middot; ' + kbps(t.bitrate) + '</i>\n' +
       '  playlist.json\n  master.xml</div></div>';
   }
@@ -351,78 +355,71 @@
     var mark = function (s) { return planned ? '<i>' + s + '</i>' : '<b>' + s + '</b>'; };
     return '<div><h4>after' + (planned ? ' (planned)' : '') + '</h4><div class="tree">crate/\n' +
       '  organized/' + esc(t.genre) + '/' + esc(t.artist) + '/\n' +
-      '    ' + mark(esc(newName())) + '\n' +
+      '    ' + mark(esc(filename())) + '\n' +
       '<i>      ' + mmss(c.ms) + ' &middot; ' + kbps(c.bitrate) + ' &middot; the candidate, copied in</i>\n' +
       '  _replaced/' + SWAP.date + '/' + SWAP.stamp + '/\n' +
-      '    ' + mark(esc(t.artist + ' - ' + t.title + '.m4a')) + '\n' +
+      '    ' + mark(esc(filename())) + '\n' +
       '<i>      the original, byte for byte, outside organized/</i>\n' +
       '    ' + mark('restore.json') + '\n' +
       '  playlist.json\n' +
-      '<i>      the old path swapped for the new one</i>\n' +
+      '<i>      same file path and playlist order</i>\n' +
       '  master.xml\n' +
       '<i>      rebuilt to a temp file, checked, then moved into place</i></div></div>';
   }
 
   function stepSwap() {
-    var t = cur(), c = curCand(), v = classify(c, t);
+    var t = cur(), c = curCand(), v = decision(t, c);
     var h = '<h3 class="steptitle">Swap it in, keep the original</h3>';
-    h += '<p>The swap copies the candidate into the library folder, rewrites the playlist manifest, rebuilds the XML, and only then moves the old file into <code>_replaced/&lt;date&gt;/&lt;HHMMSS-uuid&gt;/</code>. If any step fails, every earlier step is undone and the folder ends exactly as it started.</p>';
-
     if (v.r !== 'confirmed') {
-      h += '<p class="rule-line">This candidate came back <strong>' + v.r + '</strong>, so there is nothing to apply. Go back a step and pick the confirmed one to see the swap.<br><em>' + esc(v.why) + '</em></p>';
-      return h;
+      var reason = v.r === 'rejected' ? 'This candidate was rejected.' : 'This candidate needs human review.';
+      return h + '<p class="rule-line"><strong>' + reason + '</strong> ' + esc(v.why) +
+        '</p><p>Try the extended mix of Low Ceiling to see a swap.</p>';
     }
+    h += '<p>For this example, assume you approved the match. The tool records the plan, moves the original to <code>_replaced/</code>, then copies the longer version to the same path. Rekordbox keeps the file location. Re-analyze the track after a swap.</p>';
 
     h += '<label class="toggle"><input type="checkbox" id="dryrun"' + (S.dryRun ? ' checked' : '') + '> Dry run &mdash; print the plan, change nothing</label>';
     h += cmd(S.dryRun ? CLI.dryRun : CLI.apply);
 
+    var applied = S.swap === 'applied';
     if (S.dryRun) {
-      h += '<div class="xml">[dry-run] would quarantine crate/organized/' + esc(t.genre) + '/' + esc(t.artist) + '/' + esc(t.artist + ' - ' + t.title + '.m4a') +
-           '\n[dry-run] would place      crate/organized/' + esc(t.genre) + '/' + esc(t.artist) + '/' + esc(newName()) +
-           '\n[dry-run] would update     crate/playlist.json + rebuild master.xml</div>';
-      h += '<p class="rule-line">No changes made.</p>';
+      h += '<p class="rule-line">Dry run. The original stays in place.</p>';
+    } else if (!applied) {
+      h += '<p><button class="btn btn-solid" type="button" id="doSwap">Simulate swap</button></p>';
     }
-
-    h += '<div class="trees">' + treeBefore() + treeAfter(S.dryRun) + '</div>';
-
-    if (!S.dryRun) {
-      h += '<p class="lbl">restore.json (abridged)</p><div class="xml">{\n' +
-        '  "old_path":         "crate/organized/' + esc(t.genre) + '/' + esc(t.artist) + '/' + esc(t.artist + ' - ' + t.title + '.m4a') + '",\n' +
-        '  "new_path":         "crate/organized/' + esc(t.genre) + '/' + esc(t.artist) + '/' + esc(newName()) + '",\n' +
-        '  "quarantined_file": "crate/_replaced/' + SWAP.date + '/' + SWAP.stamp + '/' + esc(t.artist + ' - ' + t.title + '.m4a') + '",\n' +
-        '  "manifest_path":    "crate/playlist.json",\n' +
-        '  "prior_tracks":     [ the manifest\'s track list as it was ],\n' +
-        '  "reason":           "' + esc(v.why) + '",\n' +
-        '  "swapped_at":       "' + SWAP.date + ' ' + SWAP.stamp.split('-')[0] + '"\n}</div>';
+    h += '<div class="trees">' + treeBefore() + treeAfter(!applied) + '</div>';
+    if (applied) {
+      var path = 'crate/organized/' + t.genre + '/' + t.artist + '/' + filename();
+      var record = {
+        swap_id: SWAP.date + '-' + SWAP.stamp, status: 'complete',
+        old_path: path, new_path: path,
+        quarantined_file: 'crate/_replaced/' + SWAP.date + '/' + SWAP.stamp + '/' + filename(),
+        manifest_updated: false
+      };
+      h += '<p class="lbl">restore.json (abridged)</p><div class="xml">' + esc(JSON.stringify(record, null, 2)) + '</div>';
     }
     return h;
   }
 
   function stepRestore() {
-    var t = cur(), c = curCand();
     var h = '<h3 class="steptitle">Put it back</h3>';
-    h += '<p>Every swap writes its own undo. The restore reads <code>restore.json</code>, moves the quarantined original back to the path it came from, rewrites the manifest with the track list recorded before the swap, and rebuilds the XML.</p>';
-    h += cmd(CLI.restore.replace('<swap-id>', SWAP.date + '/' + SWAP.stamp));
-    if (S.dryRun) {
-      h += '<p class="rule-line">Dry run is still on back in step 3, so no swap was applied and there is nothing on disk to undo. The tree below is the plan, shown so the step is readable.</p>';
+    if (S.swap === 'none') {
+      return h + '<p class="rule-line">No swap to undo. ' + (S.dryRun ? 'Dry run left the library unchanged.' :
+        'Simulate a swap with a confirmed candidate first.') + '</p>';
     }
-    h += '<p><button class="btn btn-solid" type="button" id="doRestore">' +
-         (S.restored ? 'Restored &mdash; run it again' : 'Restore the original') + '</button></p>';
-    if (S.restored) {
-      h += '<p class="rule-line">' + esc(t.artist + ' - ' + t.title + '.m4a') + ' is back at its original path.<br>' +
-           '<em>' + esc(newName()) + ' removed &middot; playlist.json and master.xml rebuilt &middot; _replaced/' + SWAP.date + '/' + SWAP.stamp + '/ emptied</em></p>';
-      h += '<div class="trees">' + treeBefore() + '</div>';
-    } else {
-      h += '<div class="trees">' + treeAfter(false) + '</div>';
+    h += '<p>Restore checks the file hashes in <code>restore.json</code> before moving the original back. The journal stays in the library as a record of the swap.</p>';
+    h += cmd(CLI.restore.replace('<swap-id>', SWAP.date + '-' + SWAP.stamp));
+    if (S.swap === 'restored') {
+      return h + '<p class="rule-line">Restored ' + esc(filename()) + ' to its original length of ' +
+        mmss(cur().ms) + '.</p><div class="trees">' + treeBefore() + '</div>';
     }
-    h += '<p class="note">The candidate was ' + mmss(c.ms) + '; the restored original is ' + mmss(t.ms) + '. Nothing was deleted at any point.</p>';
-    return h;
+    return h + '<p><button class="btn btn-solid" type="button" id="doRestore">Restore the original</button></p>' +
+      '<div class="trees">' + treeAfter(false) + '</div>';
   }
 
   function stepXml() {
-    var t = cur(), c = curCand(), v = classify(c, t);
-    var swapped = v.r === 'confirmed' && !S.restored && !S.dryRun;
-    var name = swapped ? newName() : t.artist + ' - ' + t.title + '.m4a';
+    var t = cur(), c = curCand();
+    var swapped = S.swap === 'applied';
+    var name = filename();
     var title = swapped ? c.name.replace(/\.m4a$/, '') : t.title;
     var loc = 'file://localhost/Users/dj/crate/organized/' + t.genre.replace(/ /g, '%20') + '/' +
               t.artist.replace(/ /g, '%20') + '/' + name.replace(/ /g, '%20');
@@ -454,7 +451,7 @@
       esc('</DJ_PLAYLISTS>') + '</div>';
     h += '<p class="note">' + (swapped
       ? 'Track 1 is the swapped file, at its new length.'
-      : 'Track 1 is still the library file, because this walkthrough has not applied a swap.') +
+      : 'Track 1 contains the original audio.') +
       ' A track culled in triage is simply left out of the export; its file stays on disk. Paths lose their leading slash so the <code>file://localhost/</code> prefix does not double up.</p>';
     return h;
   }
@@ -483,14 +480,22 @@
   $('#nextStep').addEventListener('click', function () { goToStep(S.step + 1); });
 
   $('#stepPanel').addEventListener('click', function (e) {
-    var t = e.target.closest('[data-pick],[data-cand],#doRestore');
+    var t = e.target.closest('[data-pick],[data-cand],#doSwap,#doRestore');
     if (!t) return;
-    if (t.dataset.pick) { S.trackId = t.dataset.pick; S.candId = CANDS[S.trackId][0].id; S.restored = false; renderSteps(); }
-    else if (t.dataset.cand) { S.candId = t.dataset.cand; renderSteps(); }
-    else { S.restored = !S.restored; renderSteps(); }
+    if (t.dataset.pick || t.dataset.cand) {
+      if (t.dataset.pick) S.trackId = t.dataset.pick;
+      S.candId = t.dataset.cand || CANDS[S.trackId][0].id;
+      S.swap = 'none';
+      S.dryRun = false;
+    } else if (t.id === 'doSwap') {
+      S.swap = 'applied';
+    } else {
+      S.swap = 'restored';
+    }
+    renderSteps();
   });
   $('#stepPanel').addEventListener('change', function (e) {
-    if (e.target.id === 'dryrun') { S.dryRun = e.target.checked; S.restored = false; renderSteps(); }
+    if (e.target.id === 'dryrun') { S.dryRun = e.target.checked; S.swap = 'none'; renderSteps(); }
   });
 
   document.querySelector('.steps').addEventListener('click', function (e) {
@@ -827,8 +832,8 @@
         if (want[key] !== got) fails.push(key + ' expected ' + want[key] + ', got ' + got);
       }
     }
-    // t05:a is identity-confirmed but quality routes it to review
-    if (quality(CANDS.t05[0], track('t05')).r !== 'uncertain') fails.push('t05:a quality should route to review');
+    if (stepRestore().includes('doRestore')) fails.push('cannot restore before applying a swap');
+    if (decision(track('t05'), CANDS.t05[0]).r !== 'uncertain') fails.push('t05:a quality should route to review');
     window.RBAudio._render('t01').then(function (buf) {
       var d = buf.getChannelData(0), peak = 0;
       for (var i = 0; i < d.length; i++) if (Math.abs(d[i]) > peak) peak = Math.abs(d[i]);
