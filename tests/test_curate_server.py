@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from urllib.parse import urlencode
 
 import pytest
 from _ui_client import call, running, same_origin
@@ -17,16 +18,20 @@ from _ui_client import call, running, same_origin
 from rekordboxaz import curate_server, curation_db, local_server
 
 AUDIO = bytes(range(256)) * 4  # 1024 bytes, enough to ask for a range of
+#: The fixture track, named the way the page names it: its key and the playlist on show.
+TRACK = {"norm_key": "artist|title", "playlist": "pl"}
 
 
-def _add_track(db_path, norm_key: str, path, *, artist: str = "Artist", title: str = "Title") -> None:
+def _add_track(
+    db_path, norm_key: str, path, *, artist: str = "Artist", title: str = "Title", playlist: str = "pl"
+) -> None:
     conn = curation_db.connect(db_path)
     try:
         conn.execute(
             "INSERT INTO tracks (norm_key, artist, title, path, updated_at) VALUES (?,?,?,?,?)",
             (norm_key, artist, title, str(path), "2024-01-01T00:00:00+00:00"),
         )
-        conn.execute("INSERT INTO memberships (norm_key, playlist) VALUES (?,?)", (norm_key, "pl"))
+        conn.execute("INSERT INTO memberships (norm_key, playlist) VALUES (?,?)", (norm_key, playlist))
         conn.commit()
     finally:
         conn.close()
@@ -60,9 +65,21 @@ def server(library):
         yield srv
 
 
-def _load_queue(srv) -> None:
-    """Ask for the queue, which is what /audio/<i> indexes into."""
-    assert call(srv, "/api/queue?mode=triage&limit=10").status == 200
+@pytest.fixture
+def two_playlists(tmp_path):
+    """Two playlists with one track each, whose bytes say which one was served."""
+    db_path = tmp_path / "curation.db"
+    for name in ("A", "B"):
+        audio = tmp_path / f"{name}/organized/House/{name}/{name}.m4a"
+        audio.parent.mkdir(parents=True)
+        audio.write_bytes(name.encode() * 64)
+        _add_track(db_path, f"{name.lower()}|track", audio, playlist=name)
+    return tmp_path, db_path
+
+
+def _audio(srv, norm_key: str, playlist: str = "", **kwargs):
+    """What the page's waveform asks for: one track, in the playlist the page is showing."""
+    return call(srv, "/audio?" + urlencode({"norm_key": norm_key, "playlist": playlist}), **kwargs)
 
 
 # ── the page and its assets ─────────────────────────────────────────────────
@@ -100,7 +117,7 @@ def test_a_foreign_origin_is_refused(server, library):
         "/api/verdict",
         method="POST",
         origin="http://evil.example",
-        json_body={"norm_key": "artist|title", "verdict": "cull"},
+        json_body={**TRACK, "verdict": "cull"},
     )
     assert response.status == 403
     assert "cross-origin" in response.json()["error"]
@@ -143,7 +160,7 @@ def test_a_same_origin_json_post_records_the_verdict(server, library):
         "/api/verdict",
         method="POST",
         origin=same_origin(server),
-        json_body={"norm_key": "artist|title", "verdict": "cull"},
+        json_body={**TRACK, "verdict": "cull"},
     )
     assert response.status == 200 and response.json() == {"ok": True}
     assert _verdict_of(library[1], "artist|title")[0] == "cull"
@@ -155,14 +172,11 @@ def test_vibe_and_genre_round_trip(server, library):
             server,
             "/api/vibe",
             method="POST",
-            json_body={"norm_key": "artist|title", "energy": 7, "moods": ["dark", "rolling"], "slot": "peak"},
+            json_body={**TRACK, "energy": 7, "moods": ["dark", "rolling"], "slot": "peak"},
         ).status
         == 200
     )
-    assert (
-        call(server, "/api/genre", method="POST", json_body={"norm_key": "artist|title", "genre": "Tech House"}).status
-        == 200
-    )
+    assert call(server, "/api/genre", method="POST", json_body={**TRACK, "genre": "Tech House"}).status == 200
     _verdict, energy, moods, slot, genre = _verdict_of(library[1], "artist|title")
     assert (energy, slot, genre) == (7, "peak", "Tech House")
     assert "dark" in moods
@@ -171,20 +185,24 @@ def test_vibe_and_genre_round_trip(server, library):
 @pytest.mark.parametrize(
     ("path", "body", "status"),
     [
-        ("/api/verdict", {"verdict": "cull"}, 400),  # no norm_key
-        ("/api/verdict", {"norm_key": 7, "verdict": "cull"}, 400),  # wrong type
-        ("/api/verdict", {"norm_key": "artist|title", "verdict": "burn"}, 400),  # not a verdict
-        ("/api/verdict", {"norm_key": "artist|title"}, 400),  # no verdict
-        ("/api/verdict", {"norm_key": "nobody", "verdict": "cull"}, 404),  # unknown track
-        ("/api/vibe", {"norm_key": "artist|title", "energy": 99}, 400),
-        ("/api/vibe", {"norm_key": "artist|title", "energy": "7"}, 400),
-        ("/api/vibe", {"norm_key": "artist|title", "energy": True}, 400),
-        ("/api/vibe", {"norm_key": "artist|title", "energy": 5, "moods": "dark"}, 400),
-        ("/api/vibe", {"norm_key": "artist|title", "energy": 5, "moods": ["spicy"]}, 400),
-        ("/api/vibe", {"norm_key": "artist|title", "energy": 5, "slot": "encore"}, 400),
-        ("/api/genre", {"norm_key": "artist|title", "genre": ["x"]}, 400),
-        ("/api/genre", {"norm_key": "artist|title", "genre": "g" * 200}, 400),
-        ("/api/nope", {"norm_key": "artist|title"}, 404),
+        ("/api/verdict", {"playlist": "pl", "verdict": "cull"}, 400),  # no norm_key
+        ("/api/verdict", {"norm_key": 7, "playlist": "pl", "verdict": "cull"}, 400),  # wrong type
+        ("/api/verdict", {"norm_key": "artist|title", "verdict": "cull"}, 400),  # no playlist
+        ("/api/verdict", {**TRACK, "playlist": 7, "verdict": "cull"}, 400),
+        ("/api/verdict", {**TRACK, "playlist": "p" * 201, "verdict": "cull"}, 400),
+        ("/api/verdict", {**TRACK, "verdict": "burn"}, 400),  # not a verdict
+        ("/api/verdict", TRACK, 400),  # no verdict
+        ("/api/verdict", {**TRACK, "norm_key": "nobody", "verdict": "cull"}, 404),  # unknown track
+        ("/api/verdict", {**TRACK, "playlist": "elsewhere", "verdict": "cull"}, 404),  # not in that playlist
+        ("/api/vibe", {**TRACK, "energy": 99}, 400),
+        ("/api/vibe", {**TRACK, "energy": "7"}, 400),
+        ("/api/vibe", {**TRACK, "energy": True}, 400),
+        ("/api/vibe", {**TRACK, "energy": 5, "moods": "dark"}, 400),
+        ("/api/vibe", {**TRACK, "energy": 5, "moods": ["spicy"]}, 400),
+        ("/api/vibe", {**TRACK, "energy": 5, "slot": "encore"}, 400),
+        ("/api/genre", {**TRACK, "genre": ["x"]}, 400),
+        ("/api/genre", {**TRACK, "genre": "g" * 200}, 400),
+        ("/api/nope", TRACK, 404),
     ],
 )
 def test_bad_input_is_a_4xx_with_a_json_error(server, path, body, status):
@@ -231,7 +249,7 @@ def test_the_queue_payload_keeps_file_paths_to_itself(server):
     assert vibe["moods"] and vibe["slots"] and "genres" in vibe
 
 
-@pytest.mark.parametrize("query", ["mode=sideways", "mode=triage&limit=soon"])
+@pytest.mark.parametrize("query", ["mode=sideways", "mode=triage&limit=soon", "playlist=" + "p" * 201])
 def test_queue_parameters_are_validated(server, query):
     response = call(server, f"/api/queue?{query}")
     assert response.status == 400 and response.json()["error"]
@@ -245,9 +263,8 @@ def test_playlists_and_stats_are_served(server):
 # ── audio ───────────────────────────────────────────────────────────────────
 
 
-def test_audio_is_served_by_queue_index(server):
-    _load_queue(server)
-    response = call(server, "/audio/0")
+def test_audio_is_served_by_track_and_playlist(server):
+    response = _audio(server, "artist|title", "pl")
     assert response.status == 200
     assert response.body == AUDIO
     assert response.headers["content-type"] == "audio/mp4"
@@ -255,32 +272,63 @@ def test_audio_is_served_by_queue_index(server):
 
 
 def test_a_range_request_returns_just_that_span(server):
-    _load_queue(server)
-    partial = call(server, "/audio/0", headers={"Range": "bytes=10-19"})
+    partial = _audio(server, "artist|title", "pl", headers={"Range": "bytes=10-19"})
     assert partial.status == 206
     assert partial.body == AUDIO[10:20]
     assert partial.headers["content-range"] == f"bytes 10-19/{len(AUDIO)}"
 
-    tail = call(server, "/audio/0", headers={"Range": "bytes=-8"})
+    tail = _audio(server, "artist|title", "pl", headers={"Range": "bytes=-8"})
     assert tail.status == 206 and tail.body == AUDIO[-8:]
 
-    unsatisfiable = call(server, "/audio/0", headers={"Range": f"bytes={len(AUDIO) + 5}-"})
+    unsatisfiable = _audio(server, "artist|title", "pl", headers={"Range": f"bytes={len(AUDIO) + 5}-"})
     assert unsatisfiable.status == 416
     assert unsatisfiable.headers["content-range"] == f"bytes */{len(AUDIO)}"
 
-    nonsense = call(server, "/audio/0", headers={"Range": "furlongs=1-2"})
+    nonsense = _audio(server, "artist|title", "pl", headers={"Range": "furlongs=1-2"})
     assert nonsense.status == 200 and nonsense.body == AUDIO
 
 
-@pytest.mark.parametrize("path", ["/audio/1", "/audio/-1", "/audio/x", "/audio/", "/audio/0/extra"])
-def test_an_index_outside_the_queue_is_a_404(server, path):
-    _load_queue(server)
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("/audio", 400),  # no track named
+        ("/audio?norm_key=", 400),
+        ("/audio?norm_key=" + "k" * 501, 400),
+        ("/audio?norm_key=artist%7Ctitle&playlist=" + "p" * 201, 400),
+        ("/audio?norm_key=nobody&playlist=pl", 404),
+        ("/audio?norm_key=artist%7Ctitle&playlist=elsewhere", 404),  # not in that playlist
+        ("/audio/0", 404),  # queue positions are not addresses
+    ],
+)
+def test_an_audio_request_must_name_a_track_in_its_playlist(server, path, status):
     response = call(server, path)
-    assert response.status == 404 and response.json()["error"]
+    assert response.status == status and response.json()["error"]
 
 
-def test_an_index_is_refused_before_the_queue_is_loaded(server):
-    assert call(server, "/audio/0").status == 404
+def test_two_tabs_on_different_playlists_each_hear_and_tag_their_own_card(two_playlists):
+    root, db_path = two_playlists
+    with running(curate_server.Handler, curate_server._State(root, db_path)) as srv:
+        card_a = call(srv, "/api/queue?mode=triage&limit=20&playlist=A").json()["queue"][0]
+        card_b = call(srv, "/api/queue?mode=triage&limit=20&playlist=B").json()["queue"][0]  # B loads after A
+
+        assert _audio(srv, card_a["norm_key"], "A").body == b"A" * 64
+        assert _audio(srv, card_b["norm_key"], "B").body == b"B" * 64
+        verdict = {"norm_key": card_a["norm_key"], "playlist": "A", "verdict": "cull"}
+        assert call(srv, "/api/verdict", method="POST", json_body=verdict).status == 200
+
+    assert _verdict_of(db_path, "a|track")[0] == "cull"
+    assert _verdict_of(db_path, "b|track")[0] is None
+
+
+def test_a_track_outside_the_named_playlist_is_neither_played_nor_tagged(two_playlists):
+    root, db_path = two_playlists
+    with running(curate_server.Handler, curate_server._State(root, db_path)) as srv:
+        assert _audio(srv, "b|track", "A").status == 404
+        assert _audio(srv, "b|track", "").body == b"B" * 64  # "" is the whole library
+        vibe = {"norm_key": "b|track", "playlist": "A", "energy": 7}
+        assert call(srv, "/api/vibe", method="POST", json_body=vibe).status == 404
+
+    assert _verdict_of(db_path, "b|track") == (None, None, None, None, None)
 
 
 def test_a_database_row_pointing_outside_the_library_serves_nothing(tmp_path):
@@ -292,8 +340,7 @@ def test_a_database_row_pointing_outside_the_library_serves_nothing(tmp_path):
     _add_track(db_path, "escape|row", secret)
 
     with running(curate_server.Handler, curate_server._State(root, db_path)) as srv:
-        _load_queue(srv)
-        response = call(srv, "/audio/0")
+        response = _audio(srv, "escape|row")
         assert response.status == 403
         assert b"PRIVATE" not in response.body
 
@@ -312,9 +359,8 @@ def test_a_traversing_or_symlinked_row_serves_nothing(tmp_path):
     _add_track(db_path, "link|row", link)
 
     with running(curate_server.Handler, curate_server._State(root, db_path)) as srv:
-        _load_queue(srv)
-        for index in (0, 1):
-            response = call(srv, f"/audio/{index}")
+        for norm_key in ("dots|row", "link|row"):
+            response = _audio(srv, norm_key)
             assert response.status == 403, response.body
             assert b"PRIVATE" not in response.body
 
@@ -328,8 +374,7 @@ def test_a_row_with_an_unplayable_extension_is_refused(tmp_path):
     _add_track(db_path, "text|row", notes)
 
     with running(curate_server.Handler, curate_server._State(root, db_path)) as srv:
-        _load_queue(srv)
-        response = call(srv, "/audio/0")
+        response = _audio(srv, "text|row")
         assert response.status == 415
         assert b"not audio" not in response.body
 
@@ -341,8 +386,7 @@ def test_a_row_whose_file_is_gone_is_a_404(tmp_path):
     _add_track(db_path, "gone|row", root / "pl/organized/House/A/gone.m4a")
 
     with running(curate_server.Handler, curate_server._State(root, db_path)) as srv:
-        _load_queue(srv)
-        assert call(srv, "/audio/0").status == 404
+        assert _audio(srv, "gone|row").status == 404
 
 
 # ── untrusted metadata ──────────────────────────────────────────────────────
