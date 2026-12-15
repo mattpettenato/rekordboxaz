@@ -272,3 +272,7 @@ def test_a_staged_path_outside_the_library_serves_nothing(tmp_path):
         assert response.status == 403
         assert b"PRIVATE" not in response.body
         assert call(srv, "/audio/current/0").status == 200
+
+
+def test_zero_length_suffix_cannot_be_served(server):
+    assert call(server, "/audio/current/0", headers={"Range": "bytes=-0"}).status == 416

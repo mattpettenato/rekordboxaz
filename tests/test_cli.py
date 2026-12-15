@@ -115,3 +115,44 @@ def test_dedup_reports_copies_across_playlists(tmp_path, capsys):
     assert cli.main(["--root", str(tmp_path), "dedup"]) == 0
     out = capsys.readouterr().out
     assert "1 duplicate set(s), 2 files (1 redundant copies)" in out
+
+
+@pytest.mark.parametrize("failure", ["timeout", "bad response"])
+def test_failed_version_lookup_can_be_retried(tmp_path, monkeypatch, failure):
+    from contextlib import closing
+
+    from rekordboxaz import beatport, extended
+
+    def unavailable(*args):
+        if failure == "timeout":
+            raise beatport.requests.Timeout()
+        return {"error": "unavailable"}
+
+    monkeypatch.setenv(beatport.TOKEN_ENV, "test")
+    monkeypatch.setattr(beatport, "_get", unavailable)
+    command = ["--root", str(tmp_path), "extended", "find"]
+    with closing(extended.get_db(tmp_path / cli.QUEUE_DB_NAME)) as db:
+        extended.enqueue_suspect(
+            db, extended.Suspect(str(tmp_path / "test.m4a"), "A", "Song", "Radio Edit", 1000, "short", "high")
+        )
+        assert cli.main(command) == 1
+        assert len(extended.list_queue(db, "pending")) == 1
+        monkeypatch.setattr(beatport, "_get", lambda *a: {"results": []})
+        assert cli.main(command) == 0
+        assert len(extended.list_queue(db, "rejected")) == 1
+
+
+def test_review_cannot_approve_a_missing_row(tmp_path, capsys):
+    assert cli.main(["--root", str(tmp_path), "extended", "review", "--approve", "absent.mp3"]) == 1
+    assert "approved" not in capsys.readouterr().out
+
+
+def test_apply_reports_missing_candidate_as_failure(tmp_path):
+    from contextlib import closing
+
+    from rekordboxaz import extended
+
+    with closing(extended.get_db(tmp_path / cli.QUEUE_DB_NAME)) as db:
+        extended.enqueue_suspect(db, extended.Suspect("test.m4a", "A", "Song", "Radio Edit", 1000, "short", "high"))
+        extended.set_status(db, "test.m4a", "approved")
+    assert cli.main(["--root", str(tmp_path), "extended", "apply"]) == 1

@@ -146,3 +146,13 @@ def test_an_ffmpeg_that_vanished_after_the_check_is_an_unmeasurable_spectrum(mon
     monkeypatch.setattr(aq.subprocess, "run", gone)
 
     assert aq.measure_rolloff_hz("whatever.m4a") is None
+
+
+def test_missing_ffmpeg_cannot_pass_automatic_quality_check(monkeypatch):
+    from rekordboxaz import audio_quality as aq
+
+    monkeypatch.setattr(aq, "probe_quality", lambda p: _q(bitrate=320_000))
+    monkeypatch.setattr(aq, "_have", lambda tool: tool != "ffmpeg")
+    result = aq.quality_gate("candidate.m4a", "original.m4a", enforce_bitrate_floor=False)
+    assert not result.ok and "ffmpeg" in result.reason
+    assert not aq.decodes_cleanly("candidate.m4a")[0]

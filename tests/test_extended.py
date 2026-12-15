@@ -546,3 +546,89 @@ def test_apply_found_not_eligible_without_auto(db, tmp_path):
     assert not spy.called
     assert not outcome.swapped
     assert "not eligible" in outcome.message
+
+
+def test_same_name_candidates_keep_their_own_bytes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from rekordboxaz import extended
+
+    paths = []
+    for name in ("One", "Two"):
+        folder = tmp_path / "sources" / name
+        folder.mkdir(parents=True)
+        (folder / "01.mp3").write_text(name)
+    monkeypatch.setattr(extended, "read_track_meta", lambda path: _lm(path.parent.name, 300_000, path=str(path)))
+    target = VersionInfo("Extended Mix", 300_000, None, True, None)
+    for name in ("One", "Two"):
+        path, _, _ = resolve_local("orbit7x", name, target, tmp_path / "sources", tmp_path / "staging")
+        paths.append(Path(path))
+    assert [p.read_text() for p in paths] == ["One", "Two"]
+
+
+@pytest.mark.parametrize("outside", ["original", "candidate", "linked candidate"])
+def test_apply_never_follows_queue_paths_outside_library(db, tmp_path, outside):
+    root = tmp_path / "library"
+    row, old = _apply_setup(db, tmp_path if outside == "original" else root)
+    stage = root / "library_ops_staging"
+    stage.mkdir(parents=True, exist_ok=True)
+    staged = stage / "candidate.m4a"
+    other = tmp_path / "external.m4a"
+    other.write_bytes(b"EXTERNAL")
+    if outside == "original":
+        staged.write_bytes(b"NEW")
+    elif outside == "candidate":
+        staged = other
+    else:
+        staged.symlink_to(other)
+    row["evidence"] = json.dumps({"staged_path": str(staged)})
+    spy = _SwapSpy()
+    outcome = apply_row(
+        db,
+        row,
+        library_root=root,
+        force=True,
+        swap_fn=spy,
+        quality_fn=lambda *a: QualityResult(True, "ok"),
+        identity_fn=lambda *a: Verdict("confirmed", "ok"),
+    )
+    assert not spy.called and not outcome.swapped
+    assert old.read_bytes() == b"OLD" and other.read_bytes() == b"EXTERNAL"
+
+
+def test_staging_folder_cannot_redirect_writes(tmp_path):
+    from rekordboxaz.extended import staging_dir_for
+
+    root = tmp_path / "library"
+    root.mkdir()
+    (root / "library_ops_staging").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError):
+        staging_dir_for(root)
+
+
+def test_apply_refuses_a_different_file_at_the_approved_path(db, tmp_path):
+    from rekordboxaz.extended import staging_dir_for
+
+    row, old = _apply_setup(db, tmp_path)
+    staged = staging_dir_for(tmp_path) / "candidate.m4a"
+    staged.parent.mkdir(exist_ok=True)
+    staged.write_bytes(b"first")
+    find_candidate(
+        db,
+        row,
+        versions_fn=lambda *a: [VersionInfo("Extended Mix", 634_000, None, True, None)],
+        resolve_many_fn=lambda *a: [(str(staged), 634_000, "local:candidate.m4a")],
+        quality_fn=lambda *a: QualityResult(True, "ok"),
+        identity_fn=lambda *a: Verdict("confirmed", "ok"),
+    )
+    set_status(db, str(old), "approved")
+    staged.write_bytes(b"second")
+    spy = _SwapSpy()
+    outcome = apply_row(
+        db,
+        list_queue(db)[0],
+        swap_fn=spy,
+        quality_fn=lambda *a: QualityResult(True, "ok"),
+        identity_fn=lambda *a: Verdict("confirmed", "ok"),
+    )
+    assert not spy.called and "changed" in outcome.message
