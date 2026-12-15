@@ -7,8 +7,8 @@ from a larger private tool; acquiring audio is out of scope here.
 
 Built for and used on my own DJ library.
 
-**Try the demo locally.** Open [site/index.html](site/index.html) in your browser from a local
-copy of the repo. Choose **Play match** to hear the highlighted part of a song.
+**[Try the interactive demo](https://rekordboxaz.netlify.app/)** or open [site/index.html](site/index.html)
+in your browser from a local copy of the repo. Choose **Play match** to hear the highlighted part of a song.
 I compared a 92-second excerpt of each recording with its full track using Chromaprint.
 The page shows those offline measurements. You can also tag tracks for a set and
 simulate a file swap and restore. No Python setup or sign-in required.
