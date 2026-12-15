@@ -3,34 +3,49 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>rekordboxaz</title>
-<meta name="description" content="Library tools for a DJ collection: fingerprint-verified file replacement with a tested restore, keep/cull triage, and Rekordbox playlist export.">
+<title>rekordboxaz | DJ library tools by Matt Pettenato</title>
+<meta property="og:type" content="website">
+<meta property="og:title" content="rekordboxaz | Inside a DJ library">
+<meta property="og:description" content="Hear the part of a track that Chromaprint matched. Build a crate and try a reversible file swap in your browser.">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image" content="share.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A lime Move With Me sleeve and vinyl record beside the rekordboxaz waveform.">
+<meta name="description" content="Play three tracks, hear a fingerprint match and try a reversible file swap. An interactive demo of Matt Pettenato’s DJ library tools.">
 <link rel="stylesheet" href="style.css">
-<meta name="theme-color" content="#111211">
+<meta name="theme-color" content="#0d0e0e">
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 </head>
 <body>
 <a class="skip" href="#walkthrough">Skip to file replacement</a>
 <header>
   <div class="wrap head">
-    <a class="wordmark" href="#triage"><img src="mark.svg" alt="" width="38" height="34">rekordboxaz</a>
+    <a class="wordmark" href="#triage"><img src="mark.svg" alt="" width="38" height="34">rekordboxaz<span>DJ library tools</span></a>
     <nav aria-label="Demo sections">
-      <a href="#triage" aria-current="location">Crate</a>
-      <a href="#walkthrough">File replacement</a>
+      <a href="#triage" aria-current="location">Track crate</a>
+      <a href="#walkthrough">Swap &amp; restore</a>
       <a href="#about">About</a>
     </nav>
-    <a class="github" href="https://github.com/mattpettenato/rekordboxaz" aria-label="View source on GitHub">
-      <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .8A11.4 11.4 0 0 0 8.4 23c.6.1.8-.25.8-.56v-2.16c-3.18.69-3.84-1.35-3.84-1.35-.52-1.32-1.27-1.67-1.27-1.67-1.04-.71.08-.7.08-.7 1.14.08 1.75 1.18 1.75 1.18 1.02 1.74 2.67 1.24 3.32.94.1-.74.4-1.24.73-1.53-2.53-.29-5.2-1.27-5.2-5.64 0-1.25.45-2.27 1.18-3.07-.12-.29-.51-1.45.11-3.02 0 0 .96-.31 3.14 1.17a10.9 10.9 0 0 1 5.72 0c2.18-1.48 3.13-1.17 3.13-1.17.63 1.57.24 2.73.12 3.02a4.4 4.4 0 0 1 1.17 3.07c0 4.38-2.67 5.35-5.22 5.63.41.35.78 1.05.78 2.12v3.18c0 .31.21.67.8.56A11.4 11.4 0 0 0 12 .8Z"/></svg>
-      <span>GitHub</span>
-      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13 13 3M4 3h9v9"/></svg>
-    </a>
+    <button class="guide" popovertarget="guide" type="button" aria-label="Quick guide">
+      <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.3 12 14m0 2v1.8"/></svg>
+      <span>Quick guide</span>
+    </button>
+    <div id="guide" popover>
+      <button popovertarget="guide" popovertargetaction="hide" aria-label="Close guide">&times;</button>
+      <h2>Try the deck</h2>
+      <p>Press play or choose a track. Drag across the waveform to seek.</p>
+      <p><strong>Play match</strong> plays the section that matches a 92-second excerpt of this recording. Chromaprint compared the audio offline.</p>
+      <p>Keep tracks for your set, then tag them by energy, mood and set slot. Cull leaves a track out. Skip defers the decision. Reload to clear your choices.</p>
+      <p>After you start playing, use <kbd>Space</kbd> to pause or resume with the page focused. Press <kbd>P</kbd> to keep, <kbd>X</kbd> to cull or <kbd>U</kbd> to skip.</p>
+    </div>
   </div>
 </header>
 <main>
 <section class="wrap" id="triage" aria-label="Review the crate">
   <div id="deck">
     <div class="pressing" aria-hidden="true">
-      <div class="vinyl"><div class="label"></div></div>
+      <div class="vinyl"><div class="label"><img src="mark.svg" width="26" height="24" alt=""></div></div>
       <div id="sleeve"></div>
     </div>
     <div class="console">
@@ -38,16 +53,38 @@
       <div id="recording" aria-live="polite"></div>
       <audio id="player" preload="none"></audio>
       <div class="timeline">
+        <div id="matchRegion" aria-hidden="true"></div>
         <svg class="wave" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 480 64">
           <defs><linearGradient id="progress" gradientUnits="userSpaceOnUse" x2="480">
             <stop offset="0" stop-color="var(--accent)"/>
-            <stop offset="0" stop-color="#acafaa"/>
+            <stop offset="0" stop-color="var(--wave)"/>
           </linearGradient></defs>
           <g fill="url(#progress)"></g>
         </svg>
         <input id="seek" type="range" min="0" value="0" step="0.1" aria-label="Seek in track">
       </div>
       <div class="times"><span id="elapsed">0:00</span><span id="duration"></span></div>
+      <div class="fingerprint">
+        <button type="button" class="score" popovertarget="matchDetails" title="How is this fingerprint match measured?">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7a10 10 0 0 1 17 3M2 14l.4-2.8m18.3 1.9c0 3-.7 5.4-1.7 7M5 18a17 17 0 0 0 1-6 6 6 0 0 1 12 0c0 3.5-.7 7-2 9M8 20c1-2 1.3-5.3 1.3-8a2.7 2.7 0 0 1 5.4 0 27 27 0 0 1-2 10M12 12c.1 3-.2 6-1.3 9"/>
+          </svg>
+          <span id="matchScore"></span>
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v5m0-8v1.5"/></svg>
+        </button>
+        <div id="matchDetails" popover>
+          <button popovertarget="matchDetails" popovertargetaction="hide" aria-label="Close fingerprint details">&times;</button>
+          <h2>Audio fingerprint</h2>
+          <p id="matchInfo"></p>
+          <p>I cut a reference from each song to check whether the tool could locate it. The score counts matching frames. It does not measure audio quality.</p>
+          <p>Choose <strong>Play match</strong> to hear the highlighted part of the full track.</p>
+        </div>
+        <span id="matchRange"></span>
+        <button id="playMatch" type="button" aria-pressed="false">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M3 1v14L15 8Z"/><rect x="2" y="2" width="12" height="12"/></svg>
+          <span id="matchAction">Play match</span>
+        </button>
+      </div>
       <div class="transport">
         <button id="previous" title="Previous track" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M4 5h3v14H4zm16 0v14L8 12z"/></svg></button>
         <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="start" d="M6 3.4v17.2L21 12Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg></button>
@@ -61,19 +98,16 @@
   </div>
   <div id="crate">
     <div class="crate-head"><h2>Track crate</h2><span id="reviewed"></span></div>
-    <p class="hint">Keep tracks to tag them for your set. Culling leaves the file on disk. Your choices stay in this tab.</p>
-    <div class="row headings" aria-hidden="true"><span>#</span><span>Track</span><span class="artist">Artist</span><span class="tempo">BPM</span><span class="length">Time</span><span class="result">Fingerprint</span><span>Review</span></div>
+    <p class="hint">Keep the tracks you want in your set, then tag them. Nothing here changes your files.</p>
+    <div class="row headings" aria-hidden="true"><span>#</span><span>Track</span><span class="overview">Match region</span><span class="tempo">BPM</span><span class="length">Time</span><span class="result">Fingerprint</span><span>Review</span></div>
     <div id="songList" role="group" aria-label="Full tracks by Matt Pettenato"></div>
-    <details class="match">
-      <summary>How is the fingerprint measured?</summary>
-      <p id="matchInfo"></p>
-    </details>
+    <a class="more" href="#walkthrough"><span>Would a looped edit pass the fingerprint check?</span><strong>Try a file swap &darr;</strong></a>
   </div>
 </section>
 
 <section class="wrap" id="walkthrough">
-  <h2>File replacement</h2>
-  <p class="sub">Follow a track from a short edit to an extended mix. This simulation uses fictional files and generated audio.</p>
+  <h2>Swap &amp; restore</h2>
+  <p class="sub">Try replacing a radio edit with an extended mix. This simulation uses fictional tracks and generated sounds.</p>
   <nav class="steps" aria-label="Walkthrough steps">
     <ol id="stepList"></ol>
   </nav>
@@ -88,26 +122,21 @@
 
 <section class="wrap" id="about">
   <h2>About rekordboxaz</h2>
-  <p class="lede">Library tools for a DJ collection: verifies that a replacement file is the same track by Chromaprint fingerprint alignment, swaps it in place with a tested restore, triages tracks in a keep/cull UI, and exports Rekordbox playlists. Works on audio files already on disk. Extracted from a larger private tool; acquiring audio is out of scope here.</p>
+  <p class="lede">I built rekordboxaz to manage my DJ library. Before I replace a radio edit, I want to know whether the longer file contains the same recording and whether I can get the original back.</p>
   <dl class="dec">
-    <dt>The original is moved, never overwritten.</dt>
-    <dd>The swap moves the old file into <code>_replaced/&lt;date&gt;/&lt;HHMMSS-uuid&gt;/</code> next to a <code>restore.json</code> holding both paths and the manifest's prior track list. That folder sits outside <code>organized/</code>, so no library walker ever picks the old file up as a second copy.</dd>
-
-    <dt>You choose when to swap.</dt>
-    <dd>By default, only approved tracks can swap. With automatic swapping enabled, a confirmed fingerprint, matching version, expected length and passing quality checks are all required. Uncertain matches still need a listening review.</dd>
-
-    <dt>The fingerprint check has a known blind spot.</dt>
-    <dd>It can tell you that the library file appears as one contiguous region inside the candidate and that the candidate holds material the library file does not explain, which is what catches a looped or padded copy. It cannot separate audio reshuffled into chunks shorter than its 20-frame reuse window (about 2.5 seconds) from genuinely new material. That limit is why review exists.</dd>
-
-    <dt>It works on local files.</dt>
-    <dd>Fingerprints come from <code>fpcalc -raw</code>, run on files already on disk. The decision logic itself is pure functions over frame arrays, so it unit-tests with synthetic numbers and no audio at all.</dd>
+    <dt>What matched?</dt>
+    <dd>The Python tool runs <code>fpcalc</code> on both files. It slides one sequence of Chromaprint fingerprints across the other to find where they line up. The deck above uses measurements from my three tracks. The browser plays the audio without running the analysis again.</dd>
+    <dt>What can fool it?</dt>
+    <dd>A longer file can repeat the same section. The tool checks for reused audio, but a remix built from fragments shorter than its 20-frame window can slip through. That window covers about 2.5 seconds. I listen to uncertain matches before approving them.</dd>
+    <dt>What if I change my mind?</dt>
+    <dd>The tool moves the original into <code>_replaced/</code> and records both paths and the previous playlist in <code>restore.json</code>. The restore command uses that record to put the original back.</dd>
   </dl>
 </section>
 
 </main>
 
 <footer class="wrap foot">
-  <p><strong>rekordboxaz</strong> &mdash; Matt Pettenato &middot; <a href="https://github.com/mattpettenato/rekordboxaz">github.com/mattpettenato/rekordboxaz</a> &middot; MIT licence</p>
+  <p><strong>rekordboxaz</strong> &nbsp; / &nbsp; Built by Matt Pettenato</p>
   <p class="fine">Music by Matt Pettenato, created with Suno. The MIT licence covers the code only. The replacement walkthrough uses fictional files and generated sounds.</p>
   <p class="fine">Not affiliated with or endorsed by Pioneer DJ / AlphaTheta, Rekordbox, Spotify or Beatport. Those names are trademarks of their owners.</p>
 </footer>

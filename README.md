@@ -8,10 +8,12 @@ from a larger private tool; acquiring audio is out of scope here.
 Built for and used on my own DJ library.
 
 **Try the demo locally.** Open [site/index.html](site/index.html) in your browser from a local
-copy of the repo. Listen to three full tracks by Matt Pettenato, tag the ones you’d keep,
-and walk through a simulated file replacement. No Python setup or sign-in required.
+copy of the repo. Choose **Play match** to hear the highlighted part of a song.
+I compared a 92-second excerpt of each recording with its full track using Chromaprint.
+The page shows those offline measurements. You can also tag tracks for a set and
+simulate a file swap and restore. No Python setup or sign-in required.
 
-![The demo playing Move With Me, with a seekable waveform, review controls and three tracks in the crate](docs/crate.png)
+![The deck playing the matched region of Move With Me, with review controls and three tracks in the crate](docs/crate.png)
 
 ## What it does
 
@@ -255,6 +257,10 @@ Run `python -m pytest -q` for the current test count and line coverage. The suit
 85% coverage. CI runs lint, the suite on Python 3.10 and 3.13 with `ffmpeg` and `libchromaprint-tools`
 installed, and `pip-audit --strict`. Integration tests that need `ffmpeg` or `fpcalc` skip
 themselves when the binary is absent.
+
+To check the browser demo separately, install Chrome and run `python -m pip install playwright`
+in your development environment. Run `python scripts/check_demo.py` to exercise playback,
+tagging and the simulated swap and restore at phone and desktop widths.
 
 What is actually tested, beyond the happy paths:
 

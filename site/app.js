@@ -243,7 +243,7 @@
     }
     if (!window.RBAudio.isOn()) return;
     if (window.RBAudio.playing() === t.dataset.sid) window.RBAudio.stop();
-    else { player.pause(); window.RBAudio.play(t.dataset.sid); }
+    else { pauseSong(); window.RBAudio.play(t.dataset.sid); }
     paintSound();
   });
 
@@ -521,11 +521,14 @@
   window.addEventListener('resize', markSection);
 
   /* ── full-track player ─────────────────────────────────────────────── */
+  var REFERENCE_SECONDS = 92;
   var recordings = window.RBTracks;
   var player = $('#player'), songList = $('#songList'), playerError = $('#playerError');
   var selected = recordings[0];
+  var matchPreview = null;
 
   var seek = $('#seek'), volume = $('#volume'), deck = $('#deck');
+  var playMatch = $('#playMatch'), matchRegion = $('#matchRegion');
   var stops = document.querySelectorAll('#progress stop');
 
   function showTime(seconds) {
@@ -537,11 +540,26 @@
     stops[1].setAttribute('offset', progress);
   }
 
+  function waveform(levels) {
+    return levels.map(function (level, i) {
+      var h = Math.max(2, Math.round(62 * level / 100));
+      return '<rect x="' + (i * 3) + '" y="' + (32 - h / 2) + '" width="2" height="' + h + '"/>';
+    }).join('');
+  }
+
+  function matchRegionFor(t) {
+    var duration = t.ms / 1000;
+    return { start: t.offset / duration, width: REFERENCE_SECONDS / duration };
+  }
+
   function selectSong(t) {
     selected = t;
-    player.pause();
+    pauseSong();
     playerError.hidden = true;
-    player.src = 'audio/' + t.id + '.mp3';
+    if (player.hasAttribute('src')) {
+      player.removeAttribute('src');
+      player.load();
+    }
     player.setAttribute('aria-label', t.title + ' by ' + t.artist);
     var index = recordings.indexOf(t);
     $('#sleeve').innerHTML = window.RBSleeves[index];
@@ -550,28 +568,66 @@
     $('#recording').innerHTML = '<h1>' + esc(t.title) + '</h1><p>' + esc(t.artist) +
       '<span title="Estimated tempo">~' + t.bpm + ' BPM</span></p>';
     $('#duration').textContent = mmss(t.ms);
-    $('.wave g').innerHTML = t.levels.map(function (level, i) {
-      var h = Math.max(2, Math.round(62 * level / 100));
-      return '<rect x="' + (i * 3) + '" y="' + (32 - h / 2) + '" width="2" height="' + h + '"/>';
-    }).join('');
+    $('.wave g').innerHTML = waveform(t.levels);
     seek.max = t.ms / 1000;
     showTime(0);
+    var range = mmss(t.offset * 1000) + ' to ' + mmss((t.offset + REFERENCE_SECONDS) * 1000);
+    $('#matchScore').textContent = t.alignment + '% match';
+    $('#matchRange').textContent = range;
+    var region = matchRegionFor(t);
+    matchRegion.style.left = (100 * region.start) + '%';
+    matchRegion.style.width = (100 * region.width) + '%';
     $('#matchInfo').textContent = 'For “' + t.title + '”, Chromaprint matched ' + t.alignment +
-      '% of frames in a 92-second reference (' + mmss(t.offset * 1000) + ' to ' +
-      mmss((t.offset + 92) * 1000) + ') against the full recording. Each comparison ran offline.';
+      '% of frames in a ' + REFERENCE_SECONDS + '-second reference (' + range +
+      ') against the full recording. Each comparison ran offline.';
+  }
+
+  function setMatchPreview(preview) {
+    if (matchPreview) clearTimeout(matchPreview.timer);
+    matchPreview = preview;
+    playMatch.setAttribute('aria-pressed', String(Boolean(preview)));
+    $('#matchAction').textContent = preview ? 'Stop match' : 'Play match';
+  }
+
+  function pauseSong() {
+    setMatchPreview(null);
+    player.pause();
+  }
+
+  function loadSong() {
+    if (!player.hasAttribute('src')) player.src = 'audio/' + selected.id + '.mp3';
   }
 
   function playSong() {
+    loadSong();
     var source = player.src;
+    var preview = matchPreview;
     playerError.hidden = true;
     player.play().catch(function (err) {
-      if (player.src === source && err.name !== 'AbortError') playerError.hidden = false;
+      if (player.src !== source || err.name === 'AbortError') return;
+      if (matchPreview === preview) setMatchPreview(null);
+      playerError.hidden = false;
     });
   }
 
   function togglePlayback() {
     if (player.paused) playSong();
-    else player.pause();
+    else pauseSong();
+  }
+
+  function checkMatchEnd() {
+    if (!matchPreview) return;
+    clearTimeout(matchPreview.timer);
+    var end = matchPreview.end;
+    var remaining = end - player.currentTime;
+    if (remaining <= 0) {
+      pauseSong();
+      player.currentTime = end;
+      showTime(end);
+    } else if (!player.paused && !player.seeking && player.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA &&
+               player.playbackRate > 0) {
+      matchPreview.timer = setTimeout(checkMatchEnd, Math.ceil(remaining * 1000 / player.playbackRate));
+    }
   }
 
   function paintPlayback() {
@@ -595,11 +651,23 @@
     window.RBAudio.stop();
     paintPlayback();
   });
-  player.addEventListener('pause', paintPlayback);
+  player.addEventListener('playing', checkMatchEnd);
+  player.addEventListener('pause', function () {
+    if (player.paused) setMatchPreview(null);
+    paintPlayback();
+  });
   player.addEventListener('ended', paintPlayback);
-  player.addEventListener('error', function () { playerError.hidden = false; });
-  player.addEventListener('timeupdate', function () { showTime(player.currentTime); });
+  player.addEventListener('error', function () {
+    setMatchPreview(null);
+    playerError.hidden = false;
+  });
+  player.addEventListener('timeupdate', function () {
+    checkMatchEnd();
+    showTime(player.currentTime);
+  });
   seek.addEventListener('input', function () {
+    setMatchPreview(null);
+    loadSong();
     var seconds = +seek.value;
     // With preload=none the first seek can precede the metadata.
     if (player.networkState === HTMLMediaElement.NETWORK_IDLE && !player.readyState) player.load();
@@ -607,6 +675,18 @@
     showTime(seconds);
   });
   $('#play').addEventListener('click', togglePlayback);
+  playMatch.addEventListener('click', function () {
+    if (matchPreview) {
+      pauseSong();
+      return;
+    }
+    loadSong();
+    setMatchPreview({ end: selected.offset + REFERENCE_SECONDS, timer: null });
+    // Before metadata, currentTime sets the position that playback starts from.
+    player.currentTime = selected.offset;
+    showTime(selected.offset);
+    playSong();
+  });
   function stepSong(delta) {
     var index = (recordings.indexOf(selected) + delta + recordings.length) % recordings.length;
     var playing = !player.paused;
@@ -635,11 +715,20 @@
     else player.muted = !player.muted;
   });
 
+  function overview(t) {
+    var region = matchRegionFor(t);
+    var clip = 'clip-' + t.id;
+    return '<svg class="overview ' + t.id + '" viewBox="0 0 480 64" preserveAspectRatio="none" aria-hidden="true">' +
+      '<clipPath id="' + clip + '"><rect x="' + (480 * region.start) + '" width="' + (480 * region.width) +
+      '" height="64"/></clipPath><g id="bars-' + t.id + '">' + waveform(t.levels) + '</g>' +
+      '<use href="#bars-' + t.id + '" clip-path="url(#' + clip + ')" fill="var(--stock)"/></svg>';
+  }
+
   songList.innerHTML = recordings.map(function (t, i) {
     return '<button class="row" type="button" data-song="' + i + '">' +
       '<span class="index">0' + (i + 1) + '</span>' +
       '<span class="track">' + window.RBSleeves[i] + esc(t.title) + '</span>' +
-      '<span class="artist">' + esc(t.artist) + '</span><span class="tempo">' + t.bpm +
+      overview(t) + '<span class="tempo">' + t.bpm +
       '</span><span class="length">' + mmss(t.ms) + '</span><span class="result">' + t.alignment +
       '%</span><span class="choice"></span></button>';
   }).join('');
@@ -767,7 +856,7 @@
       }
       var next = queue()[0];
       if (next) selectSong(next);
-      else player.pause();
+      else pauseSong();
     }
     renderTriage();
   }
@@ -796,6 +885,7 @@
 
   document.addEventListener('keydown', function (e) {
     if (!T.live || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ('showPopover' in HTMLElement.prototype && $('[popover]:popover-open')) return;
     var tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'audio' || e.target.isContentEditable) return;
     if (e.target !== document.body && !$('#triage').contains(e.target)) return;
