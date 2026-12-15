@@ -11,9 +11,12 @@ which the XML builders turn into Rekordbox track colours and comments.
 The page, its waveform renderer and the audio all come from this server, so the
 whole UI works with the network unplugged. It serves on 127.0.0.1 only, and
 `local_server.LocalHandler` holds the request guards and response headers that
-keep another page in the same browser from using it. Audio is addressed by
-position in the queue the page is showing, and every path out of the database is
-re-checked against the library root before a byte is read.
+keep another page in the same browser from using it. Every audio request and
+every write names its track by `norm_key` and the playlist the page is showing,
+and is refused unless that track is in that playlist, so two tabs on different
+playlists never act on each other's cards and the server keeps no per-page state.
+Every path out of the database is re-checked against the library root before a
+byte is read.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -42,15 +45,12 @@ MAX_KEY_CHARS = 500
 log = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(frozen=True)
 class _State:
     """Everything a request needs; set once by `serve`."""
 
     root: Path
     db_path: Path
-    #: The queue the page is showing. `/audio/<i>` indexes it, so it is replaced
-    #: whenever the page asks for a new batch.
-    queue: list[dict[str, str]] = field(default_factory=list)
 
 
 def _one(params: dict[str, list[str]], name: str, default: str = "") -> str:
@@ -59,8 +59,32 @@ def _one(params: dict[str, list[str]], name: str, default: str = "") -> str:
 
 
 def _public(row: dict[str, str]) -> dict[str, str]:
-    """A queue row without its absolute path — the page addresses audio by index."""
+    """A queue row without its absolute path — the page addresses audio by norm_key."""
     return {key: value for key, value in row.items() if key != "path"}
+
+
+def _playlist(value: object) -> str:
+    """The playlist a request is scoped to; "" is the whole library."""
+    if not isinstance(value, str):
+        raise HttpError(400, "playlist must be a string")
+    if len(value) > MAX_PLAYLIST_CHARS:
+        raise HttpError(400, f"playlist is longer than {MAX_PLAYLIST_CHARS} characters")
+    return value
+
+
+def _track_path(conn: sqlite3.Connection, norm_key: str, playlist: str) -> str:
+    """The file behind `norm_key`, provided the track is in `playlist`."""
+    if playlist:
+        row = conn.execute(
+            "SELECT t.path FROM tracks t JOIN memberships m ON m.norm_key=t.norm_key "
+            "WHERE t.norm_key=? AND m.playlist=?",
+            (norm_key, playlist),
+        ).fetchone()
+    else:
+        row = conn.execute("SELECT path FROM tracks WHERE norm_key=?", (norm_key,)).fetchone()
+    if row is None:
+        raise HttpError(404, "unknown track in this playlist" if playlist else "unknown track")
+    return str(row[0])
 
 
 def _slot_of(body: dict[str, Any]) -> str | None:
@@ -120,9 +144,15 @@ class Handler(LocalHandler):
         if path == "/api/stats":
             with closing(self._db()) as conn:
                 return self.send_json(200, curation_db.compute_stats(conn))
-        if path.startswith("/audio/"):
-            index = local_server.require_index(path[len("/audio/") :], len(self.state.queue))
-            return self.send_audio(self.state.queue[index]["path"], [self.state.root])
+        if path == "/audio":
+            fields = {name: values[0] for name, values in params.items()}
+            norm_key = local_server.require_str(fields, "norm_key", max_length=MAX_KEY_CHARS)
+            # parse_qs drops blank values, so an absent playlist is the whole library,
+            # as it is for /api/queue.
+            playlist = _playlist(fields.get("playlist", ""))
+            with closing(self._db()) as conn:
+                track = _track_path(conn, norm_key, playlist)
+            return self.send_audio(track, [self.state.root])
         raise HttpError(404, "no such endpoint")
 
     def handle_post(self, path: str, body: dict[str, Any]) -> None:
@@ -130,9 +160,9 @@ class Handler(LocalHandler):
         if write is None:
             raise HttpError(404, "no such endpoint")
         norm_key = local_server.require_str(body, "norm_key", max_length=MAX_KEY_CHARS)
+        playlist = _playlist(body.get("playlist"))  # required: "" says "the whole library"
         with closing(self._db()) as conn:
-            if not conn.execute("SELECT 1 FROM tracks WHERE norm_key=?", (norm_key,)).fetchone():
-                raise HttpError(404, "unknown track")
+            _track_path(conn, norm_key, playlist)
             write(conn, norm_key, body)
         self.send_json(200, {"ok": True})
 
@@ -144,21 +174,21 @@ class Handler(LocalHandler):
         if raw_limit and not raw_limit.isdigit():
             raise HttpError(400, "limit must be a positive integer")
         limit = min(int(raw_limit), MAX_LIMIT) if raw_limit and int(raw_limit) > 0 else None
-        playlist = _one(params, "playlist")[:MAX_PLAYLIST_CHARS] or None  # None = every playlist
+        playlist = _playlist(_one(params, "playlist")) or None  # None = every playlist
         with closing(self._db()) as conn:
             extra: dict[str, object]
             if mode == "vibe":
-                self.state.queue = curation_db.vibe_queue(conn, limit, playlist)
+                rows = curation_db.vibe_queue(conn, limit, playlist)
                 extra = {
                     "moods": list(MOODS),
                     "slots": list(SLOTS),
                     "genres": curation_db.genres_available(conn),
                 }
             else:
-                self.state.queue = curation_db.queue(conn, limit, playlist)
+                rows = curation_db.queue(conn, limit, playlist)
                 extra = {"tallies": curation_db.tallies(conn)}
             return {
-                "queue": [_public(row) for row in self.state.queue],
+                "queue": [_public(row) for row in rows],
                 "remaining": curation_db.pending_count(conn, mode, playlist),
                 **extra,
             }

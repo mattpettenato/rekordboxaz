@@ -192,7 +192,7 @@ h1{font-family:Space Grotesk;font-weight:700;font-size:30px;line-height:1.15;mar
 <div class=toast id=toast></div>
 <div class=kbd-help id=khelp></div>
 <script>
-let q=[],i=0,ws,MODE='triage',BATCH=20,MOODS=[],SLOTS=[],GENRES=[],remaining=0,gpOn=false,gpPrev=[],moodCur=0,PLAYLIST='';
+let q=[],i=0,ws,MODE='triage',BATCH=20,MOODS=[],SLOTS=[],GENRES=[],remaining=0,gpOn=false,gpPrev=[],moodCur=0,PLAYLIST='',SCOPE='';
 let sel={moods:[],slot:null,energy:null};
 let sess={keep:0,cull:0,skip:0,saved:0};
 const HEAT=['#3b6dff','#3b6dff','#25fde9','#22e07a','#f5e000','#ffa500','#ff5630','#ff2d78','#9b4dff','#9b4dff'];
@@ -210,7 +210,7 @@ function setMode(m){if(m===MODE)return;MODE=m;
  $('#progwrap').style.display=isStats?'none':'';
  document.body.style.overflow=isStats?'auto':'hidden';  // stats grid can exceed viewport -> let it scroll
  const e=$('#stats');
- if(isStats){stage.style.display='none';enterStats();}
+ if(isStats){stop();stage.style.display='none';enterStats();}
  else{if(e)e.remove();stage.style.display='';startSession();}
 }
 let STATS={};
@@ -297,14 +297,19 @@ function cycleSlot(d){const i0=SLOTS.indexOf(sel.slot);let ni=(i0<0?(d>0?0:SLOTS
  document.querySelectorAll('.chip.slot').forEach(b=>b.classList.toggle('on',b.dataset.s===sel.slot));}
 function seekBy(sec){if(!ws)return;try{const d=ws.getDuration();if(d)ws.seekTo(Math.max(0,Math.min(1,(ws.getCurrentTime()+sec)/d)));}catch(e){}}
 async function startSession(){
+ stop();
+ const pl=PLAYLIST,mode=MODE,d=await (await fetch('/api/queue?mode='+MODE+'&limit='+BATCH+'&playlist='+encodeURIComponent(pl))).json();
+ if(mode!==MODE||pl!==PLAYLIST)return;
  sess={keep:0,cull:0,skip:0,saved:0};i=0;
- const d=await (await fetch('/api/queue?mode='+MODE+'&limit='+BATCH+'&playlist='+encodeURIComponent(PLAYLIST))).json();
- q=d.queue;remaining=d.remaining;
+ q=d.queue;SCOPE=pl;remaining=d.remaining;
  if(MODE=='vibe'){MOODS=d.moods;SLOTS=d.slots;GENRES=d.genres||[];}
  setHelp();
  setProg();render();loadPlaylists();
 }
+// a card's identity: its track and the playlist its queue came from. Audio and every write use it.
+function ref(t){return {norm_key:t.norm_key,playlist:SCOPE}}
 function render(){
+ stop();
  if(i>=q.length)return checkpoint();
  const t=q[i];setProg();
  stage.innerHTML=MODE=='vibe'?vibeCard(t):triageCard(t);
@@ -313,7 +318,7 @@ function render(){
  const g=document.createElement('canvas').getContext('2d');
  const wc=g.createLinearGradient(0,0,0,90);wc.addColorStop(0,'#8b93ff');wc.addColorStop(.55,'#7c5cff');wc.addColorStop(1,'#22d3ee');
  const pc=g.createLinearGradient(0,0,0,90);pc.addColorStop(0,'#ffd1ec');pc.addColorStop(.5,'#ff5c8a');pc.addColorStop(1,'#a855f7');
- ws=Waveform.create({container:'#w',height:90,waveColor:wc,progressColor:pc,cursorColor:'rgba(255,255,255,.85)',cursorWidth:2,barWidth:2.5,barGap:1.5,barRadius:4,url:'/audio/'+i});
+ ws=Waveform.create({container:'#w',height:90,waveColor:wc,progressColor:pc,cursorColor:'rgba(255,255,255,.85)',cursorWidth:2,barWidth:2.5,barGap:1.5,barRadius:4,url:'/audio?'+new URLSearchParams(ref(t))});
  const wl=$('.wave');
  ws.on('ready',()=>{try{ws.seekTo(0.35);ws.play()}catch(e){}});
  ws.on('play',()=>wl&&wl.classList.add('playing'));
@@ -364,24 +369,24 @@ function genreBlur(){setTimeout(()=>{const b=$('#gsug');if(b)b.style.display='no
 function commitGenre(){const inp=$('#gin');if(!inp)return;const v=inp.value.trim();const t=q[i];if(!t||v===(t.genre||''))return;
  t.genre=v;if(v&&!GENRES.some(g=>g.toLowerCase()===v.toLowerCase()))GENRES.push(v);
  toast(v?('genre → '+v):'genre cleared');
- post('/api/genre',{norm_key:t.norm_key,genre:v});}
+ post('/api/genre',{...ref(t),genre:v});}
 // a dropped write would lose a verdict silently, so say so instead
 function post(url,body){return fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
  .then(r=>r.json().catch(()=>({})).then(d=>{if(!r.ok)throw new Error(d.error||('HTTP '+r.status));return d;}))
  .catch(e=>{toast('not saved: '+e.message);});}
 function togSlot(s,el){sel.slot=(sel.slot===s)?null:s;document.querySelectorAll('.chip.slot').forEach(b=>b.classList.toggle('on',b.dataset.s===sel.slot))}
 function pp(){ws&&ws.playPause()}
-function stop(){try{ws.destroy()}catch(e){}}
-function fly(kind,after){const c=$('.card');if(!c){after&&after();return}c.classList.remove('enter');c.classList.add(kind);stop();setTimeout(()=>{i++;render();after&&after()},kind=='skip'?360:440)}
+function stop(){if(ws){ws.destroy();ws=null;}}
+function fly(kind,after){const c=$('.card');if(!c){after&&after();return}c.classList.remove('enter');c.classList.add(kind);stop();setTimeout(()=>{if(!c.isConnected||MODE=='stats')return;i++;render();after&&after()},kind=='skip'?360:440)}
 async function vote(v){const t=q[i];if(v!='skip')sess[v]++;else sess.skip++;
  if(v!='skip')remaining=Math.max(0,remaining-1);
  fly(v=='keep'?'keep':v=='cull'?'cull':'skip');
- post('/api/verdict',{norm_key:t.norm_key,verdict:v});
+ post('/api/verdict',{...ref(t),verdict:v});
 }
 async function saveVibe(){if(!sel.energy){toast('pick an energy first');return}
  const t=q[i];sess.saved++;remaining=Math.max(0,remaining-1);
  fly('keep');
- post('/api/vibe',{norm_key:t.norm_key,energy:sel.energy,moods:sel.moods,slot:sel.slot});
+ post('/api/vibe',{...ref(t),energy:sel.energy,moods:sel.moods,slot:sel.slot});
 }
 function checkpoint(){
  stop();$('#progwrap').style.width='100%';
