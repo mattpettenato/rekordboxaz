@@ -1,29 +1,6 @@
-/* Audio layer for the demo page. One module, two calls: play(trackId) / stop().
- *
- * Nothing is audible until enable() runs inside a user gesture — browser autoplay
- * policy requires it, and so does basic courtesy.
- *
- * By default every sample track is SYNTHESISED here with the Web Audio API
- * (kick + hat + bass, seeded from the track id) so the page ships no audio files.
- *
- * To use a real clip for a track later:
- *   1. drop the file in site/audio/
- *   2. add one entry to CLIPS below, keyed by the same track id
- * The page then plays that file instead of the synth and shows the credit text
- * next to the playing track. Nothing else changes.
- *
- *   CLIPS['t03'] = {
- *     file: 'audio/t03.m4a',
- *     title: 'Clip title',
- *     artist: 'Artist name',
- *     licence: 'CC BY 4.0',
- *     licenceUrl: 'the licence deed address'
- *   };
- */
+/* Generated examples for the fictional replacement walkthrough only. */
 window.RBAudio = (function () {
-  var CLIPS = {}; // trackId -> {file, title, artist, licence, licenceUrl} — intentionally empty
-
-  var ctx = null, master = null, loops = {}, src = null, el = null;
+  var ctx = null, master = null, loops = {}, src = null;
   var current = null, watchers = [];
   var BPM = 124, BEAT = 60 / BPM, BAR = BEAT * 4, LOOP = BAR * 2;
 
@@ -115,13 +92,10 @@ window.RBAudio = (function () {
 
   function stop() {
     if (src) { try { src.stop(); } catch (e) {} src.disconnect(); src = null; }
-    if (el) { el.pause(); el = null; }
     if (current !== null) { current = null; announce(); }
   }
 
   return {
-    CLIPS: CLIPS,
-
     /* Must be called from a click/tap. Resolves once audio is allowed. */
     enable: function () {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -138,20 +112,10 @@ window.RBAudio = (function () {
     isOn: function () { return !!ctx && ctx.state === 'running'; },
     playing: function () { return current; },
     onchange: function (fn) { watchers.push(fn); },
-    credit: function (id) { return CLIPS[id] || null; },
 
     play: function (id) {
       if (!this.isOn()) return false;
       stop();
-      var clip = CLIPS[id];
-      if (clip) {
-        el = new Audio(clip.file);
-        el.loop = true;
-        el.volume = 0.8;
-        el.play();
-        current = id; announce();
-        return true;
-      }
       var start = function (buf) {
         src = ctx.createBufferSource();
         src.buffer = buf;

@@ -1,5 +1,5 @@
-/* rekordboxaz demo page. Everything here runs in the browser on invented data.
- * No network, no storage, no dependencies. */
+/* Full-length recordings for triage and a separate simulated replacement.
+ * All decisions stay in this tab. */
 (function () {
   'use strict';
 
@@ -16,8 +16,7 @@
   };
 
   /* ── thresholds, read from audio_identity.py / audio_quality.py ──────
-   * These are the only real numbers on the page. The decision below is
-   * computed from them rather than written out by hand. */
+   * The walkthrough computes each verdict from these values. */
   var ID = {
     BIT_THRESH: 6,          // FP_BIT_THRESH   — per-frame Hamming distance of 32
     ALIGN_CONFIRM: 0.70,    // FP_ALIGN_CONFIRM
@@ -90,7 +89,7 @@
     });
   };
   var mmss = function (ms) {
-    var t = Math.round(ms / 1000);
+    var t = Math.floor(ms / 1000);
     return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2);
   };
   var kbps = function (b) { return Math.round(b / 1000) + ' kbps'; };
@@ -205,10 +204,6 @@
     return out;
   }
 
-  /* ── hero strip ─────────────────────────────────────────────────────── */
-  var hero = $('#heroStrip');
-  if (hero) hero.innerHTML = stripSVG(214000, 408000, [[0.10, 0.62]], 0, 'library file  3:34', 'candidate  6:48');
-
   /* ── sound ──────────────────────────────────────────────────────────── */
   function soundBar(buttons) {
     var h = '<div class="sound">';
@@ -233,10 +228,8 @@
       b.setAttribute('aria-disabled', on ? 'false' : 'true');
       $('.sl', b).textContent = active ? 'Stop' : b.dataset.label;
     }
-    var clip = cur ? window.RBAudio.credit(cur) : null;
-    var txt = !on ? 'Sound is off. Turn it on to hear the sample tracks.'
-      : clip ? clip.title + ' — ' + clip.artist + ' · ' + clip.licence
-      : 'Sample loops are generated in your browser from oscillators and noise. No audio files are loaded.';
+    var txt = on ? 'These fictional files use generated loops. Hear the full songs in the crate above.'
+      : 'Turn on sound to compare the simulated files.';
     var creds = document.querySelectorAll('.credit');
     for (var k = 0; k < creds.length; k++) creds[k].textContent = txt;
   }
@@ -252,7 +245,7 @@
     }
     if (!window.RBAudio.isOn()) return;
     if (window.RBAudio.playing() === t.dataset.sid) window.RBAudio.stop();
-    else window.RBAudio.play(t.dataset.sid);
+    else { player.pause(); window.RBAudio.play(t.dataset.sid); }
     paintSound();
   });
 
@@ -276,8 +269,8 @@
   function newName() { return cur().artist + ' - ' + curCand().name; }
 
   function stepPick() {
-    var h = '<h3 class="steptitle">A short file with a longer candidate beside it</h3>';
-    h += '<p>The audit walks the organised library and lists tracks that look shorter than the version you would actually play out, together with any candidate replacement file staged for them. Three of these nine have one.</p>';
+    var h = '<h3 class="steptitle">Choose a track</h3>';
+    h += '<p>The audit finds short edits in the library. Pick one of the three tracks with a proposed replacement to check it against the original.</p>';
     h += cmd(CLI.audit);
     h += '<ul class="tracks">';
     for (var i = 0; i < LIB.length; i++) {
@@ -287,7 +280,7 @@
         '<span class="f' + (n ? ' has' : '') + '">' + (n ? n + ' candidate' + (n > 1 ? 's' : '') : 'no candidate') + '</span>';
       h += '<li>' + (n
         ? '<button type="button" data-pick="' + t.id + '" aria-pressed="' + (t.id === S.trackId) + '">' + inner + '</button>'
-        : '<div class="tracks-row" style="padding:.55rem .5rem;display:grid;grid-template-columns:1fr auto;gap:.15rem .6rem;align-items:center;opacity:.6">' + inner + '</div>'
+        : '<div class="tracks-row">' + inner + '</div>'
       ) + '</li>';
     }
     h += '</ul><p class="note">Selected: <strong>' + esc(cur().title) + '</strong> by ' + esc(cur().artist) +
@@ -467,6 +460,7 @@
   }
 
   function renderSteps() {
+    window.RBAudio.stop();
     var ol = $('#stepList'), h = '';
     for (var i = 0; i < STEPS.length; i++) {
       h += '<li><button type="button" data-step="' + i + '" aria-current="' + (i === S.step) + '">' +
@@ -479,8 +473,14 @@
     paintSound();
   }
 
-  $('#prevStep').addEventListener('click', function () { if (S.step > 0) { S.step--; renderSteps(); } });
-  $('#nextStep').addEventListener('click', function () { if (S.step < STEPS.length - 1) { S.step++; renderSteps(); } });
+  function goToStep(index) {
+    S.step = index;
+    renderSteps();
+    $('[data-step][aria-current=true]').focus({ preventScroll: true });
+    $('.steps').scrollIntoView({ block: 'nearest' });
+  }
+  $('#prevStep').addEventListener('click', function () { goToStep(S.step - 1); });
+  $('#nextStep').addEventListener('click', function () { goToStep(S.step + 1); });
 
   $('#stepPanel').addEventListener('click', function (e) {
     var t = e.target.closest('[data-pick],[data-cand],#doRestore');
@@ -495,30 +495,179 @@
 
   document.querySelector('.steps').addEventListener('click', function (e) {
     var b = e.target.closest('[data-step]');
-    if (b) { S.step = +b.dataset.step; renderSteps(); }
+    if (b) goToStep(+b.dataset.step);
   });
 
   renderSteps();
 
+  var links = document.querySelectorAll('.head nav a');
+  function markSection() {
+    var current = links[0];
+    links.forEach(function (link) {
+      if ($(link.hash).getBoundingClientRect().top <= 130) current = link;
+    });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) current = links[links.length - 1];
+    links.forEach(function (link) {
+      if (link === current) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
+  }
+  window.addEventListener('scroll', markSection, { passive: true });
+  window.addEventListener('resize', markSection);
+
+  /* ── full-track player ─────────────────────────────────────────────── */
+  var recordings = window.RBTracks;
+  var player = $('#player'), songList = $('#songList'), playerError = $('#playerError');
+  var selected = recordings[0];
+
+  var seek = $('#seek'), volume = $('#volume'), deck = $('#deck');
+  var stops = document.querySelectorAll('#progress stop');
+
+  function showTime(seconds) {
+    var progress = Math.min(1, seconds / +seek.max);
+    seek.value = seconds;
+    seek.setAttribute('aria-valuetext', mmss(seconds * 1000) + ' of ' + mmss(selected.ms));
+    $('#elapsed').textContent = mmss(seconds * 1000);
+    stops[0].setAttribute('offset', progress);
+    stops[1].setAttribute('offset', progress);
+  }
+
+  function selectSong(t) {
+    selected = t;
+    player.pause();
+    playerError.hidden = true;
+    player.src = 'audio/' + t.id + '.mp3';
+    player.setAttribute('aria-label', t.title + ' by ' + t.artist);
+    var index = recordings.indexOf(t);
+    $('#sleeve').innerHTML = window.RBSleeves[index];
+    deck.className = t.id;
+    $('#position').textContent = '0' + (index + 1) + ' / 0' + recordings.length;
+    $('#recording').innerHTML = '<h1>' + esc(t.title) + '</h1><p>' + esc(t.artist) +
+      '<span title="Estimated tempo">~' + t.bpm + ' BPM</span></p>';
+    $('#duration').textContent = mmss(t.ms);
+    $('.wave g').innerHTML = t.levels.map(function (level, i) {
+      var h = Math.max(2, Math.round(62 * level / 100));
+      return '<rect x="' + (i * 3) + '" y="' + (32 - h / 2) + '" width="2" height="' + h + '"/>';
+    }).join('');
+    seek.max = t.ms / 1000;
+    showTime(0);
+    $('#matchInfo').textContent = 'For “' + t.title + '”, Chromaprint matched ' + t.alignment +
+      '% of frames in a 92-second reference (' + mmss(t.offset * 1000) + ' to ' +
+      mmss((t.offset + 92) * 1000) + ') against the full recording. Each comparison ran offline.';
+  }
+
+  function playSong() {
+    var source = player.src;
+    playerError.hidden = true;
+    player.play().catch(function (err) {
+      if (player.src === source && err.name !== 'AbortError') playerError.hidden = false;
+    });
+  }
+
+  function togglePlayback() {
+    if (player.paused) playSong();
+    else player.pause();
+  }
+
+  function paintPlayback() {
+    var playing = !player.paused;
+    deck.classList.toggle('playing', playing);
+    $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    $('#state').textContent = playing ? 'Now playing' : player.currentTime && !player.ended ? 'Paused' : 'On deck';
+    songList.querySelectorAll('button').forEach(function (button, i) {
+      var active = recordings[i] === selected;
+      button.setAttribute('aria-pressed', String(active));
+      var t = recordings[i];
+      button.title = (active && playing ? 'Pause ' : 'Play ') + t.title;
+      button.setAttribute('aria-label', button.title + ' by ' + t.artist + ', about ' + t.bpm +
+        ' BPM, ' + mmss(t.ms) + ', fingerprint match ' + t.alignment + '%, ' + (T.verdicts[t.id] || 'unreviewed'));
+    });
+  }
+
+  player.addEventListener('play', function () {
+    T.live = true;
+    playerError.hidden = true;
+    window.RBAudio.stop();
+    paintPlayback();
+  });
+  player.addEventListener('pause', paintPlayback);
+  player.addEventListener('ended', paintPlayback);
+  player.addEventListener('error', function () { playerError.hidden = false; });
+  player.addEventListener('timeupdate', function () { showTime(player.currentTime); });
+  seek.addEventListener('input', function () {
+    var seconds = +seek.value;
+    // With preload=none the first seek can precede the metadata.
+    if (player.networkState === HTMLMediaElement.NETWORK_IDLE && !player.readyState) player.load();
+    player.currentTime = seconds;
+    showTime(seconds);
+  });
+  $('#play').addEventListener('click', togglePlayback);
+  function stepSong(delta) {
+    var index = (recordings.indexOf(selected) + delta + recordings.length) % recordings.length;
+    var playing = !player.paused;
+    selectSong(recordings[index]);
+    T.live = true;
+    renderTriage();
+    if (playing) playSong();
+  }
+  $('#previous').addEventListener('click', function () { stepSong(-1); });
+  $('#next').addEventListener('click', function () { stepSong(1); });
+
+  function paintVolume() {
+    var silent = player.muted || !player.volume;
+    volume.value = player.muted ? 0 : player.volume * 100;
+    volume.style.setProperty('--volume', volume.value + '%');
+    $('#mute').setAttribute('aria-label', silent ? 'Unmute' : 'Mute');
+  }
+  player.addEventListener('volumechange', paintVolume);
+  volume.addEventListener('input', function () {
+    player.volume = +volume.value / 100;
+    player.muted = false;
+    paintVolume();
+  });
+  $('#mute').addEventListener('click', function () {
+    if (!player.volume) player.volume = 1;
+    else player.muted = !player.muted;
+  });
+
+  songList.innerHTML = recordings.map(function (t, i) {
+    return '<button class="row" type="button" data-song="' + i + '">' +
+      '<span class="index">0' + (i + 1) + '</span>' +
+      '<span class="track">' + window.RBSleeves[i] + esc(t.title) + '</span>' +
+      '<span class="artist">' + esc(t.artist) + '</span><span class="tempo">' + t.bpm +
+      '</span><span class="length">' + mmss(t.ms) + '</span><span class="result">' + t.alignment +
+      '%</span><span class="choice"></span></button>';
+  }).join('');
+  songList.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-song]');
+    if (!button) return;
+    var t = recordings[+button.dataset.song];
+    if (t === selected) togglePlayback();
+    else {
+      selectSong(t);
+      renderTriage();
+      playSong();
+    }
+    if ($('.transport').getBoundingClientRect().top < $('header').offsetHeight) {
+      $('#play').focus({ preventScroll: true });
+      $('.console').scrollIntoView({ block: 'start' });
+    }
+  });
+  selectSong(selected);
+
   /* ── triage mock ────────────────────────────────────────────────────── */
   function freshT() {
-    return { mode: 'triage', i: 0, verdicts: {}, tags: {}, passed: {}, live: false,
+    return { mode: 'triage', verdicts: {}, tags: {}, passed: {}, live: false,
              sel: { energy: null, moods: [], slot: null } };
   }
   var T = freshT();
   var panel = $('#triagePanel');
 
   function queue() {
-    if (T.mode !== 'vibe') return LIB;
-    return LIB.filter(function (t) {
+    return recordings.filter(function (t) {
+      if (T.mode === 'triage') return !T.verdicts[t.id];
       return T.verdicts[t.id] === 'keep' && !T.tags[t.id] && !T.passed[t.id];
     });
-  }
-
-  function waveSVG(seed) {
-    return '<svg class="wave" viewBox="0 0 320 64" role="presentation">' +
-      '<rect x="0" y="0" width="320" height="64" fill="none" stroke="currentColor" stroke-width="1" opacity="0.25"/>' +
-      ticks(0, 320, 4, 56, seed, '0.75') + '</svg>';
   }
 
   function counts() {
@@ -530,23 +679,24 @@
 
   function renderTriage() {
     var q = queue(), c = counts();
-    if (T.mode === 'triage' && T.i >= q.length) return renderSummary();
-    if (T.mode === 'vibe' && q.length === 0) return renderSummary();
-    var t = T.mode === 'vibe' ? q[0] : q[T.i];
-    var seed = parseInt(t.id.slice(1), 10) * 977;
+    // During tagging, only the currently active keeper has editable tags.
+    var tagging = T.mode === 'vibe' && q.length > 0;
+    $('#crate').hidden = tagging;
+    $('#previous').disabled = $('#next').disabled = tagging;
+    $('#reviewed').textContent = (c.keep + c.cull + c.skip) + ' of ' + recordings.length + ' reviewed';
+    Array.prototype.forEach.call(songList.children, function (button, i) {
+      var id = recordings[i].id;
+      $('.choice', button).textContent = T.tags[id] ? 'Tagged' : T.verdicts[id] || '—';
+    });
+    paintPlayback();
+    if (!q.length) return renderSummary();
+    var h = tagging ? '<div class="prog">Tag the keepers · ' + c.tagged + ' of ' + c.keep + ' tagged</div>' : '';
 
-    var h = '<div class="prog"><span>' + (T.mode === 'vibe' ? 'tag the keepers' : 'triage') + '</span>' +
-      '<span>' + (T.mode === 'vibe' ? c.tagged + ' of ' + c.keep + ' tagged' : (T.i + 1) + ' of ' + LIB.length) + '</span></div>';
-
-    h += '<div class="card"><p class="genre">' + esc(t.genre) + '</p>' +
-      '<h3>' + esc(t.title) + '</h3><p class="artist">' + esc(t.artist) + ' &middot; ' + mmss(t.ms) + '</p>' +
-      waveSVG(seed);
-
-    if (T.mode === 'triage') {
+    if (!tagging) {
       h += '<div class="actions">' +
-        '<button class="btn btn-solid" type="button" data-v="keep">Keep <span class="key">P</span></button>' +
-        '<button class="btn" type="button" data-v="cull">Cull <span class="key">X</span></button>' +
-        '<button class="btn" type="button" data-v="skip">Skip <span class="key">U</span></button></div>';
+        '<button class="btn" type="button" data-v="keep" title="Keep this track for tagging"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="m3 10 4 4 10-10"/></svg>Keep <span class="key">P</span></button>' +
+        '<button class="btn" type="button" data-v="cull" title="Leave out of the export and keep the file on disk"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 4l12 12M4 16 16 4"/></svg>Cull <span class="key">X</span></button>' +
+        '<button class="btn" type="button" data-v="skip" title="Move on without keeping or culling"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 10h15m-6-6 6 6-6 6"/></svg>Skip <span class="key">U</span></button></div>';
     } else {
       h += '<p class="lbl">Energy</p><div class="energy" role="group" aria-label="Energy 1 to 10">';
       for (var e = 1; e <= 10; e++) {
@@ -567,12 +717,11 @@
         '>Save <span class="key">Enter</span></button>' +
         '<button class="btn" type="button" data-v="vskip">Skip <span class="key">S</span></button></div>';
     }
-    h += '</div>';
-    h += soundBar([{ id: t.id, label: 'Play' }]);
-    h += '<p class="note">Keyboard: ' + (T.mode === 'vibe' ? '1&ndash;9 and 0 set energy, Enter saves, S skips' : 'P keeps, X culls, U skips') +
-      ', Space plays and pauses. Shortcuts start working once you use a button here.</p>';
+    if (T.mode === 'triage' && T.verdicts[selected.id]) {
+      h += '<p class="note">Current choice: ' + T.verdicts[selected.id] + '. Choose again to change it.</p>';
+    }
+    if (tagging) h += '<p class="note">1–9 and 0 set energy, Enter saves, S skips.</p>';
     panel.innerHTML = h;
-    paintSound();
   }
 
   function renderSummary() {
@@ -584,33 +733,37 @@
       '<div><span>' + c.skip + '</span><em>skipped</em></div>' +
       '<div><span>' + c.tagged + '</span><em>tagged</em></div></div>';
     h += '<p>' + (T.mode === 'triage'
-      ? 'Every track judged. Culled tracks keep their files and drop out of the exported XML; the keepers are ready for a vibe tag.'
-      : 'Every keeper tagged. The energy becomes a Rekordbox track colour and the mood and slot become its comment, written on the next export.') + '</p>';
+      ? 'Review complete. Culled tracks stay on disk and drop out of the export.'
+      : 'Tagging complete. Energy sets the Rekordbox track colour. Mood and set slot appear in the comment on export.') + '</p>';
     h += '<div class="actions">';
-    if (more) h += '<button class="btn btn-solid" type="button" data-v="vibe">Tag the ' + c.keep + ' keepers</button>';
+    if (more) h += '<button class="btn btn-solid" type="button" data-v="vibe">Tag the ' + c.keep + (c.keep === 1 ? ' keeper' : ' keepers') + '</button>';
     h += '<button class="btn" type="button" data-v="reset">Start over</button></div>';
     h += '<p class="note">' + esc(CLI.curate) + ' opens the real version of this on 127.0.0.1 and records each verdict in a local SQLite file. Nothing here is saved.</p>';
     panel.innerHTML = h;
-    paintSound();
   }
 
   function act(v) {
     var q = queue();
-    if (v === 'reset') { T = freshT(); T.live = true; window.RBAudio.stop(); return renderTriage(); }
-    if (v === 'vibe') { T.mode = 'vibe'; T.sel = { energy: null, moods: [], slot: null }; return renderTriage(); }
-    if (T.mode === 'triage') {
-      var t = q[T.i];
-      if (!t) return renderTriage();
-      T.verdicts[t.id] = v;
-      T.i++;
+    if (v === 'reset') {
+      T = freshT();
+      T.live = true;
+      selectSong(recordings[0]);
+    } else if (v === 'vibe') {
+      T.mode = 'vibe';
+      selectSong(queue()[0]);
     } else {
-      var k = q[0];
-      if (!k) return renderTriage();
-      if (v === 'save') T.tags[k.id] = { energy: T.sel.energy, moods: T.sel.moods.slice(), slot: T.sel.slot };
-      else T.passed[k.id] = true;   // left untagged, still a keeper
-      T.sel = { energy: null, moods: [], slot: null };
+      if (!q.length) return;
+      if (T.mode === 'triage') {
+        T.verdicts[selected.id] = v;
+      } else {
+        if (v === 'save') T.tags[selected.id] = T.sel;
+        else T.passed[selected.id] = true;
+        T.sel = { energy: null, moods: [], slot: null };
+      }
+      var next = queue()[0];
+      if (next) selectSong(next);
+      else player.pause();
     }
-    window.RBAudio.stop();
     renderTriage();
   }
 
@@ -618,7 +771,11 @@
     var b = e.target.closest('[data-v],[data-e],[data-m],[data-s]');
     if (!b) return;
     T.live = true;
-    if (b.dataset.v) return act(b.dataset.v === 'vskip' ? 'skip' : b.dataset.v);
+    if (b.dataset.v) {
+      act(b.dataset.v === 'vskip' ? 'skip' : b.dataset.v);
+      if (e.detail === 0) $('button', panel).focus();
+      return;
+    }
     if (b.dataset.e) T.sel.energy = +b.dataset.e;
     if (b.dataset.m) {
       var i = T.sel.moods.indexOf(b.dataset.m);
@@ -626,21 +783,26 @@
     }
     if (b.dataset.s) T.sel.slot = T.sel.slot === b.dataset.s ? null : b.dataset.s;
     renderTriage();
+    if (e.detail === 0) {
+      var key = Object.keys(b.dataset)[0];
+      $('[data-' + key + '="' + b.dataset[key] + '"]', panel).focus();
+    }
   });
 
   document.addEventListener('keydown', function (e) {
-    if (!T.live || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!T.live || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     var tag = (e.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea') return;
+    if (tag === 'input' || tag === 'textarea' || tag === 'audio' || e.target.isContentEditable) return;
+    if (e.target !== document.body && !$('#triage').contains(e.target)) return;
+    if ($('#triage').getBoundingClientRect().bottom <= $('header').offsetHeight) return;
+    if ((tag === 'button' || tag === 'summary') && (e.key === ' ' || e.key === 'Enter')) return;
     var k = e.key.toLowerCase();
     if (e.key === ' ' || e.key === 'Spacebar') {          // play / pause, as in the real UI
-      var q = queue(), t = T.mode === 'vibe' ? q[0] : q[T.i];
-      if (!t || !window.RBAudio.isOn()) return;
       e.preventDefault();
-      if (window.RBAudio.playing() === t.id) window.RBAudio.stop();
-      else window.RBAudio.play(t.id);
-      return paintSound();
+      togglePlayback();
+      return;
     }
+    if (!queue().length) return;
     if (T.mode === 'triage') {
       if (k === 'p') { e.preventDefault(); act('keep'); }
       else if (k === 'x') { e.preventDefault(); act('cull'); }

@@ -51,6 +51,11 @@ _replaced/
 *.ogg
 *.wav
 
+# Exact demo recordings, also checked by digest in scripts/ci_guard.py.
+!/site/audio/move-with-me.mp3
+!/site/audio/stay-for-the-rhythm.mp3
+!/site/audio/stay-in-motion.mp3
+
 # Credentials and local state
 .env
 .spotify_cache

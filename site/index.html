@@ -6,87 +6,79 @@
 <title>rekordboxaz</title>
 <meta name="description" content="Library tools for a DJ collection: fingerprint-verified file replacement with a tested restore, keep/cull triage, and Rekordbox playlist export.">
 <link rel="stylesheet" href="style.css">
+<meta name="theme-color" content="#111211">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
 </head>
 <body>
-
-<a class="skip" href="#walkthrough">Skip to the walkthrough</a>
-
-<header class="wrap head">
-  <p class="wordmark">rekordboxaz</p>
-  <p class="meta">Python &middot; MIT &middot; Matt Pettenato</p>
+<a class="skip" href="#walkthrough">Skip to file replacement</a>
+<header>
+  <div class="wrap head">
+    <a class="wordmark" href="#triage"><img src="mark.svg" alt="" width="38" height="34">rekordboxaz</a>
+    <nav aria-label="Demo sections">
+      <a href="#triage" aria-current="location">Crate</a>
+      <a href="#walkthrough">File replacement</a>
+      <a href="#about">About</a>
+    </nav>
+    <a class="github" href="https://github.com/mattpettenato/rekordboxaz" aria-label="View source on GitHub">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 .8A11.4 11.4 0 0 0 8.4 23c.6.1.8-.25.8-.56v-2.16c-3.18.69-3.84-1.35-3.84-1.35-.52-1.32-1.27-1.67-1.27-1.67-1.04-.71.08-.7.08-.7 1.14.08 1.75 1.18 1.75 1.18 1.02 1.74 2.67 1.24 3.32.94.1-.74.4-1.24.73-1.53-2.53-.29-5.2-1.27-5.2-5.64 0-1.25.45-2.27 1.18-3.07-.12-.29-.51-1.45.11-3.02 0 0 .96-.31 3.14 1.17a10.9 10.9 0 0 1 5.72 0c2.18-1.48 3.13-1.17 3.13-1.17.63 1.57.24 2.73.12 3.02a4.4 4.4 0 0 1 1.17 3.07c0 4.38-2.67 5.35-5.22 5.63.41.35.78 1.05.78 2.12v3.18c0 .31.21.67.8.56A11.4 11.4 0 0 0 12 .8Z"/></svg>
+      <span>GitHub</span>
+      <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13 13 3M4 3h9v9"/></svg>
+    </a>
+  </div>
 </header>
-
 <main>
-
-<!-- 1 ─ hero ───────────────────────────────────────────────────────── -->
-<section class="wrap hero">
-  <h1>Prove a replacement file<br>is the same track,<br>then swap it without<br>losing the original.</h1>
-
-  <figure class="herofig">
-    <svg id="heroStrip" class="strip" viewBox="0 0 320 112" role="img" aria-label="Diagram: a short library file aligns to a contiguous region inside a longer candidate file, leaving new material either side."></svg>
-    <figcaption>The library file has to show up as one unbroken stretch inside the candidate, and the candidate has to contain material that is not the library file. Sample shapes.</figcaption>
-  </figure>
-
-  <p class="lede">Library tools for a DJ collection: verifies that a replacement file is the same track by Chromaprint fingerprint alignment, swaps it in place with a tested restore, triages tracks in a keep/cull UI, and exports Rekordbox playlists. Works on audio files already on disk. Extracted from a larger private tool; acquiring audio is out of scope here.</p>
-
-  <p class="cta"><a class="btn" href="https://github.com/mattpettenato/rekordboxaz">Read the code on GitHub</a></p>
-</section>
-
-<!-- 2 ─ flow ───────────────────────────────────────────────────────── -->
-<section class="wrap">
-  <h2>How a replacement moves through it</h2>
-  <div class="flowbox">
-    <svg class="flow" viewBox="0 0 320 486" role="img" aria-labelledby="flowTitle flowDesc">
-      <title id="flowTitle">The replacement pipeline</title>
-      <desc id="flowDesc">A library file and a candidate file go into a fingerprint alignment and quality check, then to human review, then to an in-place swap that keeps the original, then to a Rekordbox XML export. A restore step can put the original back.</desc>
-      <g fill="none" stroke="currentColor" stroke-width="1.25">
-        <rect x="40" y="8" width="130" height="46"/>
-        <rect x="182" y="8" width="130" height="46"/>
-        <path d="M105 54 V74 M247 54 V74 M105 74 H247 M176 74 V92"/>
-        <path d="M172 86 L176 94 L180 86" stroke-linejoin="round"/>
-        <rect x="40" y="96" width="272" height="62"/>
-        <path d="M176 158 V182"/>
-        <path d="M172 176 L176 184 L180 176" stroke-linejoin="round"/>
-        <rect x="40" y="186" width="272" height="46"/>
-        <path d="M176 232 V256"/>
-        <path d="M172 250 L176 258 L180 250" stroke-linejoin="round"/>
-        <rect x="40" y="260" width="272" height="62"/>
-        <path d="M176 322 V346"/>
-        <path d="M172 340 L176 348 L180 340" stroke-linejoin="round"/>
-        <rect x="40" y="350" width="272" height="46"/>
-        <rect x="40" y="424" width="272" height="46" stroke-dasharray="4 3"/>
-        <path d="M24 424 V291 H38" stroke-dasharray="4 3"/>
-        <path d="M24 447 H38" stroke-dasharray="4 3"/>
-        <path d="M32 287 L40 291 L32 295" stroke-linejoin="round"/>
-      </g>
-      <g fill="currentColor" font-size="11.5" text-anchor="middle">
-        <text x="105" y="30">library file</text>
-        <text x="105" y="44" class="fsm">already on disk</text>
-        <text x="247" y="30">candidate file</text>
-        <text x="247" y="44" class="fsm">the replacement</text>
-        <text x="176" y="121">fingerprint alignment</text>
-        <text x="176" y="138">+ quality check</text>
-        <text x="176" y="213">human review</text>
-        <text x="176" y="285">swap in place</text>
-        <text x="176" y="302" class="fsm">original moved to _replaced/</text>
-        <text x="176" y="378">Rekordbox XML</text>
-        <text x="176" y="443">restore</text>
-        <text x="176" y="459" class="fsm">puts the original back</text>
-      </g>
-    </svg>
+<section class="wrap" id="triage" aria-label="Review the crate">
+  <div id="deck">
+    <div class="pressing" aria-hidden="true">
+      <div class="vinyl"><div class="label"></div></div>
+      <div id="sleeve"></div>
+    </div>
+    <div class="console">
+      <div class="eyebrow"><span id="state">On deck</span><span id="position"></span></div>
+      <div id="recording" aria-live="polite"></div>
+      <audio id="player" preload="none"></audio>
+      <div class="timeline">
+        <svg class="wave" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 480 64">
+          <defs><linearGradient id="progress" gradientUnits="userSpaceOnUse" x2="480">
+            <stop offset="0" stop-color="var(--accent)"/>
+            <stop offset="0" stop-color="#acafaa"/>
+          </linearGradient></defs>
+          <g fill="url(#progress)"></g>
+        </svg>
+        <input id="seek" type="range" min="0" value="0" step="0.1" aria-label="Seek in track">
+      </div>
+      <div class="times"><span id="elapsed">0:00</span><span id="duration"></span></div>
+      <div class="transport">
+        <button id="previous" title="Previous track" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M4 5h3v14H4zm16 0v14L8 12z"/></svg></button>
+        <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path class="start" d="M6 3.4v17.2L21 12Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg></button>
+        <button id="next" title="Next track" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M17 5h3v14h-3zM4 5v14l12-7z"/></svg></button>
+        <button id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2z"/><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path class="loud" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5a10 10 0 0 1 0 14"/><path class="silent" d="m16 9 6 6m0-6-6 6"/></g></svg></button>
+        <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume">
+      </div>
+      <p id="playerError" role="status" hidden>Audio unavailable. Check your connection or try another track.</p>
+      <div id="triagePanel" aria-live="polite" aria-label="Review tracks and tag the keepers" role="group"></div>
+    </div>
+  </div>
+  <div id="crate">
+    <div class="crate-head"><h2>Track crate</h2><span id="reviewed"></span></div>
+    <p class="hint">Keep tracks to tag them for your set. Culling leaves the file on disk. Your choices stay in this tab.</p>
+    <div class="row headings" aria-hidden="true"><span>#</span><span>Track</span><span class="artist">Artist</span><span class="tempo">BPM</span><span class="length">Time</span><span class="result">Fingerprint</span><span>Review</span></div>
+    <div id="songList" role="group" aria-label="Full tracks by Matt Pettenato"></div>
+    <details class="match">
+      <summary>How is the fingerprint measured?</summary>
+      <p id="matchInfo"></p>
+    </details>
   </div>
 </section>
 
-<!-- 3 ─ walkthrough ────────────────────────────────────────────────── -->
 <section class="wrap" id="walkthrough">
-  <h2>Walk one replacement through</h2>
-  <p class="tag">Simulated in your browser with sample data</p>
-
+  <h2>File replacement</h2>
+  <p class="sub">Follow a track from a short edit to an extended mix. This simulation uses fictional files and generated audio.</p>
   <nav class="steps" aria-label="Walkthrough steps">
     <ol id="stepList"></ol>
   </nav>
 
-  <div class="panel" id="stepPanel" aria-live="polite"></div>
+  <div id="stepPanel" aria-live="polite"></div>
 
   <div class="navrow">
     <button class="btn" id="prevStep" type="button">&larr; Back</button>
@@ -94,26 +86,18 @@
   </div>
 </section>
 
-<!-- 4 ─ triage ─────────────────────────────────────────────────────── -->
-<section class="wrap" id="triage">
-  <h2>Triage the crate by ear</h2>
-  <p class="sub">A local web UI deals one card per unique track. Cull is a mark, not a delete &mdash; the file stays on disk and drops out of the exported XML. Keepers get an energy, mood and set-slot tag that becomes a Rekordbox colour and comment.</p>
-  <p class="tag">Simulated in your browser with sample data &middot; nothing is saved</p>
-  <div class="panel" id="triagePanel" aria-live="polite"></div>
-</section>
-
-<!-- 5 ─ decisions ──────────────────────────────────────────────────── -->
-<section class="wrap">
-  <h2>Design decisions</h2>
+<section class="wrap" id="about">
+  <h2>About rekordboxaz</h2>
+  <p class="lede">Library tools for a DJ collection: verifies that a replacement file is the same track by Chromaprint fingerprint alignment, swaps it in place with a tested restore, triages tracks in a keep/cull UI, and exports Rekordbox playlists. Works on audio files already on disk. Extracted from a larger private tool; acquiring audio is out of scope here.</p>
   <dl class="dec">
     <dt>The original is moved, never overwritten.</dt>
     <dd>The swap moves the old file into <code>_replaced/&lt;date&gt;/&lt;HHMMSS-uuid&gt;/</code> next to a <code>restore.json</code> holding both paths and the manifest's prior track list. That folder sits outside <code>organized/</code>, so no library walker ever picks the old file up as a second copy.</dd>
 
     <dt>A person approves the swap.</dt>
-    <dd>A <code>confirmed</code> fingerprint match can swap; an <code>uncertain</code> one swaps only after a person approves it by ear in the review UI; a <code>rejected</code> match, or a file no fingerprint comparison ran on, is refused. Automatic swapping is off by default.</dd>
+    <dd>A confirmed fingerprint match can swap. Uncertain matches need a listening review. The tool refuses rejected or unverified files. Automatic swapping is off by default.</dd>
 
     <dt>The fingerprint check has a known blind spot.</dt>
-    <dd>It can tell you that the library file appears as one contiguous region inside the candidate and that the candidate holds material the library file does not explain, which is what catches a looped or padded copy. It cannot separate audio reshuffled into chunks shorter than its 20-frame reuse window (about 2.5 seconds) from genuinely new material &mdash; the module says so in its own docstring, and that limit is why review exists.</dd>
+    <dd>It can tell you that the library file appears as one contiguous region inside the candidate and that the candidate holds material the library file does not explain, which is what catches a looped or padded copy. It cannot separate audio reshuffled into chunks shorter than its 20-frame reuse window (about 2.5 seconds) from genuinely new material. That limit is why review exists.</dd>
 
     <dt>It works on local files.</dt>
     <dd>Fingerprints come from <code>fpcalc -raw</code>, run on files already on disk. The decision logic itself is pure functions over frame arrays, so it unit-tests with synthetic numbers and no audio at all.</dd>
@@ -124,10 +108,12 @@
 
 <footer class="wrap foot">
   <p><strong>rekordboxaz</strong> &mdash; Matt Pettenato &middot; <a href="https://github.com/mattpettenato/rekordboxaz">github.com/mattpettenato/rekordboxaz</a> &middot; MIT licence</p>
-  <p class="fine">Sample data only. Every track, artist, genre and playlist on this page is invented for the demo, and the walkthrough runs entirely in your browser.</p>
+  <p class="fine">Music by Matt Pettenato, created with Suno. The MIT licence covers the code only. The replacement walkthrough uses fictional files and generated sounds.</p>
   <p class="fine">Not affiliated with or endorsed by Pioneer DJ / AlphaTheta, Rekordbox, Spotify or Beatport. Those names are trademarks of their owners.</p>
 </footer>
 
+<script src="tracks.js"></script>
+<script src="sleeves.js"></script>
 <script src="audio.js"></script>
 <script src="app.js"></script>
 </body>

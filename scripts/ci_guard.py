@@ -1,12 +1,13 @@
 """Repository hygiene guard: refuse to track what must never be published.
 
 Run over every tracked file. Three rules: no generated, credential, database,
-XML or audio artifact; nothing larger than the size cap; and no file that looks
+XML or unapproved audio artifact; nothing larger than the size cap; and no file that looks
 like it contains a secret.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 import sys
@@ -47,6 +48,13 @@ SECRET_PATTERNS = [
 
 MAX_TRACKED_FILE_BYTES = 5 * 1024 * 1024
 
+# Only these exact, metadata-reviewed copies belong in the static demo.
+DEMO_AUDIO = {
+    "site/audio/move-with-me.mp3": "0f3300fa126ba74ac5c0a57ab4a32d779b738aad5d9b6d00f416321f26c0a520",
+    "site/audio/stay-for-the-rhythm.mp3": "cd923108d200c9a7c98159946170ad6cb7bde99739814e45e8f4fce733e678b9",
+    "site/audio/stay-in-motion.mp3": "227c848fda2688460fc6d3bcbf5625a053c11ae4da1f0605512dff7477e0f8ef",
+}
+
 # This file defines the secret patterns above as literals, so a naive scan
 # matches itself. Skip the secret scan for the guard's own source (name and
 # size checks still apply). Derive the path from __file__ so the skip stays
@@ -86,9 +94,22 @@ def scan_text(path: Path, failures: list[str]) -> None:
 
 def main() -> int:
     failures: list[str] = []
-    for path in tracked_files():
+    tracked = tracked_files()
+    for missing in DEMO_AUDIO.keys() - {path.as_posix() for path in tracked}:
+        failures.append(f"{missing}: demo recording is missing from git")
+    for path in tracked:
         name = path.name
         lower_name = name.lower()
+        digest = DEMO_AUDIO.get(path.as_posix())
+        if digest:
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or path.stat().st_size > MAX_TRACKED_FILE_BYTES
+                or hashlib.sha256(path.read_bytes()).hexdigest() != digest
+            ):
+                failures.append(f"{path}: missing or unverified demo recording")
+            continue
         if lower_name in FORBIDDEN_EXACT_NAMES or has_forbidden_suffix(path):
             if path.as_posix() != ".env.example":
                 failures.append(f"{path}: generated, credential, database, XML, or audio artifact is tracked")

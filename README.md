@@ -7,8 +7,10 @@ from a larger private tool; acquiring audio is out of scope here.
 
 Built for and used on my own DJ library.
 
-**Demo:** DEMO_URL — a simulated walkthrough of one replacement, run entirely in the browser with
-invented sample data. No real library, no server.
+**Demo:** DEMO_URL — listen to three full tracks by Matt Pettenato, tag the ones you'd keep,
+and walk through a simulated file replacement. Everything runs in your browser.
+
+![The demo playing Move With Me, with a seekable waveform, review controls and three tracks in the crate](docs/crate.png)
 
 ## What it does
 
@@ -310,7 +312,9 @@ site/                the static demo page
 
 ## License and notices
 
-MIT. See [LICENSE](LICENSE). Author: Matt Pettenato.
+The code is available under the [MIT license](LICENSE). The recordings in `site/audio/`
+are separate from the code license. **Matt Pettenato** is the artist on *Move With Me*,
+*Stay for the Rhythm* and *Stay in Motion*, created with Suno.
 Repository: <https://github.com/mattpettenato/rekordboxaz>
 
 Extracted from a larger private tool; acquiring audio is out of scope here.
