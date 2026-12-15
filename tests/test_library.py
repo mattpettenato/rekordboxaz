@@ -88,3 +88,20 @@ def test_index_and_find_use_normalized_identity(tmp_path: Path):
     assert find_in_index(index, "A", "One Two Three Four (Extended Mix)") == path
     assert find_in_index(index, "A", "One Two Three Four!") == path  # punctuation folded
     assert find_in_index(index, "Somebody", "Else Entirely") is None
+
+
+def test_library_scans_skip_redirected_files_and_trees(tmp_path):
+    from rekordboxaz.library import iter_organized_audio_files
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    audio = outside / "elsewhere.mp3"
+    audio.write_bytes(b"audio")
+    root = tmp_path / "library"
+    local = root / "organized"
+    local.mkdir(parents=True)
+    (local / "link.mp3").symlink_to(audio)
+    playlist = root / "playlist"
+    playlist.mkdir()
+    (playlist / "organized").symlink_to(outside, target_is_directory=True)
+    assert list(iter_organized_audio_files(root)) == []
