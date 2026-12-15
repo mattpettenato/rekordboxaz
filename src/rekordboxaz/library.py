@@ -41,21 +41,14 @@ def is_supported_audio(path: Path) -> bool:
 
 def iter_audio_files(root: Path) -> Iterator[Path]:
     for path in root.rglob("*"):
-        if path.is_file() and is_supported_audio(path):
+        if is_supported_audio(path) and not path.is_symlink() and path.is_file():
             yield path
 
 
 def organized_dirs(root: Path) -> list[Path]:
     """Every `organized/` directory at or below `root`, each listed once."""
     root = Path(root).resolve()
-    dirs: set[Path] = set()
-    legacy = root / ORGANIZED_DIRNAME
-    if legacy.is_dir():
-        dirs.add(legacy.resolve())
-    for path in root.rglob(ORGANIZED_DIRNAME):
-        if path.is_dir():
-            dirs.add(path.resolve())
-    return sorted(dirs)
+    return sorted(path for path in root.rglob(ORGANIZED_DIRNAME) if path.is_dir() and path.resolve() == path)
 
 
 def iter_organized_audio_files(root: Path) -> Iterator[Path]:

@@ -272,7 +272,7 @@ def _cmd_extended(args: argparse.Namespace, root: Path) -> int:
             else:
                 for row in extended.list_queue(db):
                     note = json.loads(row["evidence"] or "{}").get("note", row["reason"])
-                    print(f"[{row['status']}] tier={row['tier']} {row['title']} — {note}")
+                    print(f"[{row['status']}] tier={row['tier']} {row['title']} — {note}\n  {row['path']}")
         elif args.extended_command == "apply":
             # Batch auto-swap and gate-overriding --force both replace audio without a
             # per-row decision, so either needs the loud acknowledgement. Applying rows a
