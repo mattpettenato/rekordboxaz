@@ -4,9 +4,8 @@ Authentication is a bearer token you supply in `BEATPORT_ACCESS_TOKEN`; this
 module never performs a login flow and stores nothing. Commands that need
 Beatport raise `BeatportAuthError` when the variable is unset.
 
-The lookup helpers return empty results on any request failure — a Beatport
-outage degrades a command, it does not abort it. The parsing helpers below are
-pure and are what the lineage rules are built on.
+Genre lookups are best effort. A failed version lookup leaves the queue
+untouched so the next run can retry it.
 """
 
 from __future__ import annotations
@@ -264,7 +263,7 @@ def extended_versions_for_lineage(
 def lookup_track_versions(
     artist: str, title: str, isrc: str | None = None, token: str | None = None
 ) -> list[VersionInfo]:
-    """Every Beatport version of a track. [] on a miss or a failed request.
+    """Every Beatport version of a track. Only a successful miss returns [].
 
     Same query ladder as `lookup_genre`, but keeps each version's mix name,
     exact length and ISRC instead of only the genre.
@@ -277,9 +276,11 @@ def lookup_track_versions(
 
     for params in attempts:
         try:
-            results = _get("catalog/tracks/", token, params).get("results", [])
-        except (requests.RequestException, ValueError):
-            continue
-        if results:
-            return parse_track_versions(results)
+            payload = _get("catalog/tracks/", token, params)
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise ValueError("missing track list")
+            if payload["results"]:
+                return parse_track_versions(payload["results"])
+        except (requests.RequestException, ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise ValueError("Beatport version lookup failed. Check your token and retry.") from exc
     return []

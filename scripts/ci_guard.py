@@ -111,8 +111,7 @@ def main() -> int:
                 failures.append(f"{path}: missing or unverified demo recording")
             continue
         if lower_name in FORBIDDEN_EXACT_NAMES or has_forbidden_suffix(path):
-            if path.as_posix() != ".env.example":
-                failures.append(f"{path}: generated, credential, database, XML, or audio artifact is tracked")
+            failures.append(f"{path}: generated, credential, database, XML, or audio artifact is tracked")
 
         if path.exists() and path.is_file():
             size = path.stat().st_size

@@ -125,7 +125,7 @@ def _approved_row(db, track: Path, staged: Path) -> dict:
 def test_without_fpcalc_an_approved_row_refuses_until_forced(tmp_path, make_m4a, monkeypatch, capsys):
     root = tmp_path / "library"
     track = _playlist(root, "PlaylistA", make_m4a, title="Lightgrid (Radio Edit)", seconds=2)
-    staged = tmp_path / "staged" / "candidate.m4a"
+    staged = extended.staging_dir_for(root) / "candidate.m4a"
     make_m4a(staged, artist="orbit7x", title="Lightgrid (Extended Mix)", seconds=6)
     before = track.read_bytes()
 
@@ -167,7 +167,7 @@ def test_a_borderline_fingerprint_a_human_approved_swaps_and_can_be_undone(tmp_p
     """
     root = tmp_path / "library"
     track = _playlist(root, "PlaylistA", make_m4a, title="Lightgrid (Radio Edit)", seconds=6)
-    staged = tmp_path / "staged" / "candidate.m4a"
+    staged = extended.staging_dir_for(root) / "candidate.m4a"
     make_m4a(staged, artist="orbit7x", title="Lightgrid (Extended Mix)", seconds=15)
     before = track.read_bytes()
 
@@ -212,7 +212,7 @@ def test_apply_rebuilds_the_real_master_xml_from_the_queue_database(tmp_path, ma
     """
     root = tmp_path / "library"
     track = _playlist(root, "PlaylistA", make_m4a, title="Lightgrid (Radio Edit)", seconds=2)
-    staged = tmp_path / "staged" / "candidate.m4a"
+    staged = extended.staging_dir_for(root) / "candidate.m4a"
     make_m4a(staged, artist="orbit7x", title="Lightgrid (Extended Mix)", seconds=6)
 
     db = extended.get_db(root / "library_ops.db")  # where the CLI and the review UI keep it

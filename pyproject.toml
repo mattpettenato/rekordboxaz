@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rekordboxaz"
 version = "0.1.0"
-description = "Organize a local DJ library and emit Rekordbox-importable XML."
+description = "Organize DJ tracks, verify replacements by fingerprint, and export Rekordbox playlists."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -62,17 +62,8 @@ select = [
     "F",
     "I",
     "UP",
+    "RUF100",
 ]
-ignore = [
-    "B007",
-    "B904",
-    "E402",
-    "UP006",
-    "UP035",
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["B018"]
 
 [tool.mypy]
 python_version = "3.10"
@@ -101,7 +92,7 @@ addopts = [
     "--strict-config",
     "--cov=rekordboxaz",
     "--cov-report=term-missing",
-    "--cov-fail-under=20",
+    "--cov-fail-under=85",
 ]
 filterwarnings = [
     "error",

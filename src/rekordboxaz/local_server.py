@@ -180,10 +180,10 @@ class LocalHandler(BaseHTTPRequestHandler):
 
     # ── request dispatch ────────────────────────────────────────────────────
 
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's interface
+    def do_GET(self) -> None:
         self._dispatch("GET")
 
-    def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler's interface
+    def do_POST(self) -> None:
         self._dispatch("POST")
 
     def _unsupported(self) -> None:
@@ -191,7 +191,7 @@ class LocalHandler(BaseHTTPRequestHandler):
 
     # OPTIONS included: a foreign origin's preflight gets a flat refusal, never
     # an Access-Control-Allow-* header.
-    do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _unsupported  # noqa: N815
+    do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _unsupported
 
     def _dispatch(self, method: str) -> None:
         url = urlparse(self.path)
@@ -345,7 +345,9 @@ class LocalHandler(BaseHTTPRequestHandler):
             return whole
         first, last = match.group(1), match.group(2)
         if not first:  # "bytes=-500": the final 500 bytes
-            return whole if not last else (max(size - int(last), 0), size - 1)
+            if not last:
+                return whole
+            return (max(size - int(last), 0), size - 1) if int(last) else None
         start = int(first)
         end = min(int(last), size - 1) if last else size - 1
         if start > end or start >= size:

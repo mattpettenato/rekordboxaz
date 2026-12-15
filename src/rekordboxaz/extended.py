@@ -33,6 +33,7 @@ import logging
 import re
 import shutil
 import sqlite3
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -55,7 +56,7 @@ from .beatport import (
 from .config import STAGING_DIRNAME
 from .library import genre_from_organized_path, iter_audio_files, iter_organized_audio_files
 from .normalize import normalize_track
-from .swap_engine import SwapResult, execute_swap
+from .swap_engine import SwapResult, execute_swap, sha256_file
 from .tags import read_isrc, read_tags
 
 log = logging.getLogger(__name__)
@@ -222,8 +223,10 @@ def list_queue(db: sqlite3.Connection, status: str | None = None) -> list[QueueR
 
 
 def set_status(db: sqlite3.Connection, path: str, status: str) -> None:
-    db.execute("UPDATE queue SET status = ?, updated_at = ? WHERE path = ?", (status, time.time(), path))
+    cursor = db.execute("UPDATE queue SET status = ?, updated_at = ? WHERE path = ?", (status, time.time(), path))
     db.commit()
+    if not cursor.rowcount:
+        raise ValueError(f"no queue entry for {path}")
 
 
 # ── candidate routing ───────────────────────────────────────────────────────
@@ -437,11 +440,8 @@ class GateVerdict:
 def gate_pair(current_path: str | Path, candidate_path: str | Path) -> GateVerdict:
     """Run the quality and acoustic-identity gates on one pair of files.
 
-    The two gates a swap runs over the bytes, in the order they matter: a
-    too-degraded candidate fails before its fingerprint is taken, because a
-    degraded source fingerprints misleadingly. Reads both files and changes
-    nothing. The lineage gate is NOT part of this — it is a Beatport lookup, run
-    by `find_candidate`.
+    Both checks run so the caller can inspect each result. Only find_candidate
+    checks the Beatport lineage.
     """
     return GateVerdict(
         quality=_default_quality_fn(candidate_path, current_path),
@@ -492,8 +492,15 @@ def resolve_local(
     source = paths[hit.path]
     staging_dir = Path(staging_dir)
     staging_dir.mkdir(parents=True, exist_ok=True)
-    staged = staging_dir / f"local_{source.name}"
-    shutil.copy2(source, staged)
+    with tempfile.NamedTemporaryFile(dir=staging_dir, prefix="local_", suffix=source.suffix, delete=False) as dest:
+        staged = Path(dest.name)
+        try:
+            with source.open("rb") as audio:
+                shutil.copyfileobj(audio, dest)
+        except OSError:
+            dest.close()
+            staged.unlink(missing_ok=True)
+            raise
     return (str(staged), hit.duration_ms, f"local:{source.name}")
 
 
@@ -509,7 +516,10 @@ def local_candidate_resolver(candidates_dir: Path | None, staging_dir: Path) -> 
 
 
 def staging_dir_for(root: Path) -> Path:
-    return Path(root) / STAGING_DIRNAME
+    staging = Path(root).resolve() / STAGING_DIRNAME
+    if staging.resolve() != staging:
+        raise ValueError(f"staging directory must not be redirected: {staging}")
+    return staging
 
 
 # ── find + apply ────────────────────────────────────────────────────────────
@@ -524,6 +534,7 @@ class _GatedCandidate:
     lineage_ok: bool
     url: str  # where the file came from, e.g. "local:<filename>"
     staged_path: str
+    staged_sha256: str | None
     target_ms: int  # the Beatport full length this was judged against
     mix_name: str
     verdict: str
@@ -591,6 +602,7 @@ def find_candidate(
         tier = candidate_tier(candidate_ms, target.length_ms, has_beatport_anchor=True)
         # A candidate whose ISRC differs from Beatport's is the wrong recording;
         # reject it without fingerprinting. Only fires when both are present.
+        digest = sha256_file(staged) if Path(staged).is_file() else None
         candidate_isrc = read_isrc(Path(staged))
         if target.isrc and candidate_isrc and candidate_isrc.upper() != target.isrc.upper():
             verdict, note = "rejected", "ISRC mismatch vs Beatport"
@@ -605,6 +617,8 @@ def find_candidate(
                 lineage_ok=lineage_ok,
                 tier=tier,
             )
+            if quality.downgrade and verdict == "review":
+                note = quality.reason
             identity_result, identity_reason = identity.result, identity.reason
             quality_text = "ok" if quality.ok else quality.reason
         candidate = _GatedCandidate(
@@ -613,6 +627,7 @@ def find_candidate(
             lineage_ok=lineage_ok,
             url=source,
             staged_path=staged,
+            staged_sha256=digest,
             target_ms=target.length_ms,
             mix_name=target.mix_name,
             verdict=verdict,
@@ -636,7 +651,11 @@ def find_candidate(
             identity="",
             quality="",
             lineage_ok=lineage_ok,
-            evidence={"note": "no candidate file available"},
+            evidence={
+                "note": "no candidate file available",
+                "mix_name": target.mix_name,
+                "target_ms": target.length_ms,
+            },
         )
         return "none"
 
@@ -652,6 +671,7 @@ def find_candidate(
         evidence={
             "url": best.url,
             "staged_path": best.staged_path,
+            "staged_sha256": best.staged_sha256,
             "target_ms": best.target_ms,
             "mix_name": best.mix_name,
             "note": best.note,
@@ -686,6 +706,7 @@ class ApplyOutcome:
 
     swapped: bool
     message: str
+    planned: bool = False
 
 
 def apply_row(
@@ -716,10 +737,25 @@ def apply_row(
     master.xml the swap rebuilds; without it the root is taken from the queue
     database's location.
     """
+    root = Path(library_root).resolve() if library_root else _library_root_from_db(db)
+    if root is None:
+        return ApplyOutcome(False, "refused: no library root for this queue")
     evidence = json.loads(row["evidence"] or "{}")
     staged = evidence.get("staged_path")
-    if not staged or not Path(staged).exists():
+    if not staged:
         return ApplyOutcome(False, "skipped: staged file missing (re-run find)")
+
+    old = Path(row["path"])
+    base = _playlist_base(old)
+    if base is None or (base != root and base.parent != root) or old.resolve() != old:
+        return ApplyOutcome(False, f"refused: {old} is not in this library's organized tree")
+    candidate = Path(staged)
+    if candidate.parent != staging_dir_for(root) or candidate.resolve() != candidate:
+        return ApplyOutcome(False, "refused: candidate outside this library's staging directory")
+    if not candidate.is_file():
+        return ApplyOutcome(False, "skipped: staged file missing (re-run find)")
+    if evidence.get("staged_sha256") and sha256_file(candidate) != evidence["staged_sha256"]:
+        return ApplyOutcome(False, "refused: staged file changed since find")
 
     quality = quality_fn(staged, row["path"])
     identity = identity_fn(row["path"], staged)
@@ -772,21 +808,11 @@ def apply_row(
         if not approved and not (auto and verdict == "auto"):
             forced.append(f"row never approved (status={row['status']}, verdict={verdict})")
 
-    old = Path(row["path"])
-    base = _playlist_base(old)
-    if base is None:
-        return ApplyOutcome(False, f"skipped: {old} not under an organized/ tree")
     # Derive genre and artist from the organized layout rather than a fixed depth,
     # so deeper nesting cannot mislabel them.
     rel_parts = old.relative_to(base / "organized").parts
     genre = rel_parts[0] if len(rel_parts) >= 3 else (genre_from_organized_path(old) or old.parent.parent.name)
     artist = rel_parts[1] if len(rel_parts) >= 3 else old.parent.name
-
-    # Only rebuild a master.xml that really covers this playlist: <root>/<Playlist>/
-    # in the normal layout, or <root>/organized/ in the legacy one.
-    root = Path(library_root).resolve() if library_root else _library_root_from_db(db)
-    if root is not None and base.resolve() != root and base.resolve().parent != root:
-        root = None
 
     # Keep the original filename: the Location never changes, so an existing Rekordbox
     # library still finds the track. Only the audio bytes change — which is why the
@@ -810,7 +836,7 @@ def apply_row(
     if forced and result.ok:
         parts.append("FORCED past: " + "; ".join(forced))
     parts.extend(result.notes)
-    return ApplyOutcome(swapped, " | ".join(parts))
+    return ApplyOutcome(swapped, " | ".join(parts), planned=result.ok and dry_run)
 
 
 #: A rejected queue row with its stored evidence, for `report`.

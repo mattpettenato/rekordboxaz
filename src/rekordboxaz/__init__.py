@@ -1,4 +1,4 @@
-"""rekordboxaz — organize a local DJ library and emit Rekordbox-importable XML."""
+"""Organize DJ tracks, verify replacements by fingerprint, and export Rekordbox playlists."""
 
 from __future__ import annotations
 

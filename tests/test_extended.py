@@ -386,7 +386,8 @@ def _apply_setup(db, tmp_path, status="approved"):
     old = base / "organized" / "Tech House" / "orbit7x" / "orbit7x - Lightgrid [198s].m4a"
     old.parent.mkdir(parents=True)
     old.write_bytes(b"OLD")
-    staged = tmp_path / "staged.m4a"
+    staged = tmp_path / "library_ops_staging" / "staged.m4a"
+    staged.parent.mkdir()
     staged.write_bytes(b"NEW")
     enqueue_suspect(db, evaluate_track(TrackMeta(str(old), "orbit7x", "Lightgrid", "Radio Edit", 198_000)))
     set_status(db, str(old), status)
@@ -404,8 +405,6 @@ def _apply_setup(db, tmp_path, status="approved"):
 
 
 def test_apply_confirmed_approved_swaps(db, tmp_path):
-    import json as _json  # noqa
-
     row, old = _apply_setup(db, tmp_path)
     spy = _SwapSpy()
     outcome = apply_row(

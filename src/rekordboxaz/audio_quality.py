@@ -192,10 +192,10 @@ def decodes_cleanly(path: str | Path) -> tuple[bool, str]:
     """Verify the file decodes from end to end without ffmpeg errors.
 
     An integrity check only — it says nothing about the content, silence
-    included. Skipped (and reported as passing) when ffmpeg is missing.
+    included. Missing ffmpeg means integrity cannot be verified.
     """
     if not _have("ffmpeg"):
-        return True, "ffmpeg unavailable; skipped"
+        return False, "ffmpeg unavailable"
     try:
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"],
@@ -230,6 +230,8 @@ def quality_gate(
     if not ok:
         return QualityResult(False, f"below quality floor: {reason}", info=qc)
 
+    if not _have("ffmpeg"):
+        return QualityResult(False, "ffmpeg unavailable (review)", info=qc, downgrade=True)
     clean, creason = decodes_cleanly(candidate_path)
     if not clean:
         return QualityResult(False, f"integrity: {creason}", info=qc)
@@ -241,7 +243,7 @@ def quality_gate(
     # Fail SAFE: if we have ffmpeg but couldn't measure the spectrum (truncated
     # pipe, decode error), we can't confirm the file isn't an upscale -> route to
     # review (never auto), per the module's None -> review contract.
-    if rolloff is None and _have("ffmpeg"):
+    if rolloff is None:
         return QualityResult(False, "could not measure spectrum (review)", info=qc, downgrade=True)
     if looks_upscaled(qc, rolloff):
         return QualityResult(
@@ -250,7 +252,9 @@ def quality_gate(
 
     if current_path is not None:
         qcur = probe_quality(current_path)
-        if qcur is not None and is_downgrade(qcur, qc):
+        if qcur is None:
+            return QualityResult(False, "could not probe current file (review)", info=qc, downgrade=True)
+        if is_downgrade(qcur, qc):
             return QualityResult(
                 False, "quality downgrade vs current file", info=qc, rolloff_hz=rolloff, downgrade=True
             )

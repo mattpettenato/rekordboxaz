@@ -45,7 +45,7 @@ PROG = "rekordboxaz"
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="Organize a local DJ library and emit Rekordbox-importable XML.",
+        description="Organize DJ tracks, verify replacements by fingerprint, and export Rekordbox playlists.",
     )
     parser.add_argument(
         "--root",
@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="by_duration",
         help="also flag tracks shorter than their Beatport full length (needs a Beatport token)",
     )
-    ext_sub.add_parser("find", help="look for a fuller version of each suspect and run the gates")
+    ext_sub.add_parser("find", help="check local candidates against Beatport versions (needs a Beatport token)")
     p_review = ext_sub.add_parser("review", help="list the queue, or approve/reject one row by path")
     p_review.add_argument("--approve", metavar="PATH")
     p_review.add_argument("--reject", metavar="PATH")
@@ -218,7 +218,7 @@ def _cmd_organize(args: argparse.Namespace, root: Path) -> int:
     moves = organize.organize(root, dry_run=args.dry_run)
     prefix = "[dry-run] would move" if args.dry_run else "moved"
     for move in moves:
-        print(f"  {prefix} {move.src.name} -> {move.dest.parent}")
+        print(f"  {prefix} {move.src.name} -> {move.dest}")
     print(f"{len(moves)} file(s) {'to move' if args.dry_run else 'moved'}; library root {root}")
     return 0
 
@@ -283,12 +283,19 @@ def _cmd_extended(args: argparse.Namespace, root: Path) -> int:
             if args.force:
                 print("--force: swapping even where the fingerprint, quality or approval gates say no")
             statuses = ("found", "approved") if args.auto else ("approved",)
+            checked = failed = 0
             for status in statuses:
                 for row in extended.list_queue(db, status=status):
                     outcome = extended.apply_row(
                         db, row, auto=args.auto, force=args.force, dry_run=args.dry_run, library_root=root
                     )
+                    checked += 1
+                    if not (outcome.swapped or outcome.planned):
+                        failed += 1
                     print(f"  {row['title']}: {outcome.message}")
+            if not checked:
+                print("No eligible rows to apply.")
+            return 1 if failed else 0
         elif args.extended_command == "report":
             wanted, no_counterpart = extended.report(db)
             candidates_dir = config.resolve_candidates_dir(args.candidates_dir)
@@ -442,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return _COMMANDS[args.command](args, root)
-    except (BeatportAuthError, SpotifyCredentialsError, FileNotFoundError, ValueError) as exc:
+    except (BeatportAuthError, SpotifyCredentialsError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

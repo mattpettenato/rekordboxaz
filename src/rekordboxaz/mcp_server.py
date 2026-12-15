@@ -216,7 +216,7 @@ def _resolve_inside(raw: str, roots: tuple[Path, ...], what: str) -> Path:
     try:
         resolved = next((p.resolve() for p in tries if p.exists()), tries[0].resolve())
     except OSError as exc:
-        raise ToolError(f"{what} could not be resolved: {exc}")
+        raise ToolError(f"{what} could not be resolved: {exc}") from exc
     if not any(resolved == root or resolved.is_relative_to(root) for root in roots):
         raise ToolError(f"{what} is outside {_describe(roots)}: {raw}")
     return resolved
