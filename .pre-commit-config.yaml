@@ -1,0 +1,30 @@
+# Fast, file-local checks only. The full gate is `nox -s lint tests security`, which
+# also runs `mypy src` and the test suite; keep the ruff pin here equal to the one in
+# pyproject.toml's dev extra so a commit and CI cannot disagree.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ["--maxkb=5120"]
+      - id: check-ast
+      - id: check-json
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-toml
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.15
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: ci-guard
+        name: repository hygiene guard
+        entry: python scripts/ci_guard.py
+        language: python
+        pass_filenames: false

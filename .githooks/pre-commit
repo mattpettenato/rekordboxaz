@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+if [ "${SKIP_PRE_COMMIT_CHECKS:-}" = "1" ]; then
+  exit 0
+fi
+
+if command -v pre-commit >/dev/null 2>&1; then
+  pre-commit run --hook-stage pre-commit "$@"
+elif python -c "import pre_commit" >/dev/null 2>&1; then
+  python -m pre_commit run --hook-stage pre-commit "$@"
+else
+  echo "pre-commit is not installed; skipping pre-commit checks. Run: pip install -e \".[dev]\" && pre-commit install" >&2
+fi

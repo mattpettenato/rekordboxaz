@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+# Least privilege: CI only needs to read the repo. Jobs that need more
+# request it explicitly in their own workflow.
+permissions:
+  contents: read
+
+# Cancel superseded runs on the same ref. Pull-request iterations cancel
+# in-flight runs; pushes to main/master always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint and Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package and dev tooling
+        run: python -m pip install -e ".[dev,mcp]"
+      - name: Ruff format
+        run: ruff format --check .
+      - name: Ruff lint
+        run: ruff check .
+      - name: Static types
+        run: mypy src
+      - name: Repository hygiene guard
+        run: python scripts/ci_guard.py
+      - name: Compile Python
+        run: python -m compileall -q src
+
+  tests:
+    name: Tests Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install audio tools
+        # ffmpeg generates the test fixtures; libchromaprint-tools provides fpcalc,
+        # without which the fingerprint integration tests skip themselves.
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libchromaprint-tools
+      - name: Install package and test dependencies
+        run: python -m pip install -e ".[mcp]" "pytest>=7" "pytest-cov>=5"
+      - name: Run tests
+        run: pytest --cov-report=xml
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.python-version }}
+          path: coverage.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+  security:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # Only dependencies have PyPI records. Keep the unpublished project out
+      # of the audit environment so collection failures still fail the job.
+      - name: Install dependencies and audit tooling
+        run: |
+          python -m pip install "pip>=26.2"
+          python -m pip install --only-deps ".[dev,mcp]"
+      - name: Audit dependencies
+        run: pip-audit --strict

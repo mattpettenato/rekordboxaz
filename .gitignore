@@ -1,0 +1,77 @@
+# The library this tool operates on normally lives in the same folder tree as a
+# checkout, so ignore everything at the top level and unignore the project files.
+# Playlist folders then stay untracked without having to be listed.
+/*
+
+!.env.example
+!.githooks/
+!.githooks/**
+!.github/
+!.github/**
+!.gitignore
+!.pre-commit-config.yaml
+!CHANGELOG.md
+!CONTRIBUTING.md
+!LICENSE
+!README.md
+!docs/
+!docs/**
+!noxfile.py
+!pyproject.toml
+!scripts/
+!scripts/**
+!site/
+!site/**
+!src/
+!src/**
+!tests/
+!tests/**
+
+# Per-playlist trees and their outputs (paths inside manifests are absolute).
+organized/
+*/organized/
+*/playlist.json
+*/rekordbox_import.xml
+master.xml
+extended_mixes_by_genre.xml
+library_ops_staging/
+_replaced/
+
+# Per-track analysis sidecars
+*.analysis.json
+*.analysis.v2.json
+
+# Audio (safety net)
+*.aac
+*.aif
+*.aiff
+*.flac
+*.m4a
+*.mp3
+*.ogg
+*.wav
+
+# Exact demo recordings, also checked by digest in scripts/ci_guard.py.
+!/site/audio/move-with-me.mp3
+!/site/audio/stay-for-the-rhythm.mp3
+!/site/audio/stay-in-motion.mp3
+
+# Credentials and local state
+.env
+.spotify_cache
+*.db
+*.db-shm
+*.db-wal
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.nox/
+*.egg-info/
+build/
+dist/
+.coverage
+coverage.xml
+.pytest_cache/
+.ruff_cache/
