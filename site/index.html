@@ -8,13 +8,13 @@
 <link rel="canonical" href="https://rekordboxaz.netlify.app/">
 <meta property="og:url" content="https://rekordboxaz.netlify.app/">
 <meta property="og:title" content="rekordboxaz | Inside a DJ library">
-<meta property="og:description" content="Hear the part of a track that Chromaprint matched. Build a crate and try a reversible file swap in your browser.">
+<meta property="og:description" content="The same song can hide under different names. Find the repeats in a party playlist and keep one full copy.">
 <meta name="twitter:card" content="summary_large_image">
 <meta property="og:image" content="https://rekordboxaz.netlify.app/share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A lime Move With Me sleeve and vinyl record beside the rekordboxaz waveform.">
-<meta name="description" content="Play three tracks, hear a fingerprint match and try a reversible file swap. An interactive demo of Matt Pettenato’s DJ library tools.">
+<meta name="description" content="Find repeated songs in a party playlist, keep one copy and undo your changes. An interactive demo of Matt Pettenato’s DJ library tools.">
 <link rel="stylesheet" href="style.css">
 <meta name="theme-color" content="#0d0e0e">
 <link rel="icon" href="mark.svg" type="image/svg+xml">
@@ -23,9 +23,10 @@
 <a class="skip" href="#walkthrough">Skip to file replacement</a>
 <header>
   <div class="wrap head">
-    <a class="wordmark" href="#triage"><img src="mark.svg" alt="" width="38" height="34">rekordboxaz<span>DJ library tools</span></a>
+    <a class="wordmark" href="#cleanup"><img src="mark.svg" alt="" width="38" height="34">rekordboxaz<span>DJ library tools</span></a>
     <nav aria-label="Demo sections">
-      <a href="#triage" aria-current="location">Track crate</a>
+      <a href="#cleanup" aria-current="location">Clean up</a>
+      <a href="#triage">Player</a>
       <a href="#walkthrough">Swap &amp; restore</a>
       <a href="#about">About</a>
     </nav>
@@ -35,8 +36,9 @@
     </button>
     <div id="guide" popover>
       <button popovertarget="guide" popovertargetaction="hide" aria-label="Close guide">&times;</button>
-      <h2>Try the deck</h2>
-      <p>Press play or choose a track. Drag across the waveform to seek.</p>
+      <h2>Try a DJ’s library</h2>
+      <p>Choose <strong>Find repeats</strong> to see which names belong to the same song. Remove the extra copies from the sample playlist. Choose <strong>Undo</strong> to put them back.</p>
+      <p>Tap a playlist row to hear that version. Tap the record to pause or resume. In the player, drag across the waveform to seek.</p>
       <p><strong>Play match</strong> plays the section that matches a 92-second excerpt of this recording. Chromaprint compared the audio offline.</p>
       <p>Keep tracks for your set, then tag them by energy, mood and set slot. Cull leaves a track out. Skip defers the decision. Reload to clear your choices.</p>
       <p>After you start playing, use <kbd>Space</kbd> to pause or resume with the page focused. Press <kbd>P</kbd> to keep, <kbd>X</kbd> to cull or <kbd>U</kbd> to skip.</p>
@@ -44,13 +46,42 @@
   </div>
 </header>
 <main>
-<section class="wrap" id="triage" aria-label="Review the crate">
+<section id="cleanup" aria-label="DJ library">
+<div class="wrap" id="triage">
   <div id="deck">
-    <div class="pressing" aria-hidden="true">
-      <div class="vinyl"><div class="label"><img src="mark.svg" width="26" height="24" alt=""></div></div>
-      <div id="sleeve"></div>
+    <button class="pressing" type="button" aria-label="Play Move With Me">
+      <span class="vinyl"><span class="label"><img src="mark.svg" width="26" height="24" alt=""></span></span>
+      <span id="sleeve"></span>
+      <span class="coverControl" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path class="start" d="M6 3.4v17.2L21 12Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+      </span>
+    </button>
+    <div id="copies">
+      <div class="eyebrow"><span>Sample playlist</span><span id="fileCount">6 entries</span></div>
+      <div aria-live="polite" aria-atomic="true">
+        <h1 id="copyTitle">Your party playlist</h1>
+        <p id="copyStory">Tap a song to listen. Can you spot the same music under different names?</p>
+      </div>
+      <ol id="files" aria-label="Party playlist"></ol>
+      <div class="copyActions">
+        <button type="button" class="btn btn-solid" id="compare">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-11v14m4-9v4"/></svg>
+          Find repeats
+        </button>
+        <button type="button" class="btn btn-solid" id="keepFull" hidden>Remove 3 repeats</button>
+        <button type="button" class="btn btn-solid" id="openPlayer" hidden>Open player</button>
+        <button type="button" id="explain" popovertarget="comparisonDetails">How it works</button>
+        <button type="button" id="undo" hidden>Undo</button>
+      </div>
+      <div id="comparisonDetails" popover>
+        <button popovertarget="comparisonDetails" popovertargetaction="hide" aria-label="Close comparison details">&times;</button>
+        <h2>How can it tell?</h2>
+        <p>This demo looks for the same 92 seconds of "Move With Me" in each entry. It compares the sound of the music, so changing a name makes no difference.</p>
+        <p id="matchCounts" hidden></p>
+        <p>I used a tool called Chromaprint to turn the sound into a pattern of numbers called an audio fingerprint. Your browser compares those patterns here. It never opens your files.</p>
+      </div>
     </div>
-    <div class="console">
+    <div class="console" hidden>
       <div class="eyebrow"><span id="state">On deck</span><span id="position"></span></div>
       <div id="recording" aria-live="polite"></div>
       <audio id="player" preload="none"></audio>
@@ -94,22 +125,23 @@
         <button id="mute" aria-label="Mute"><svg viewBox="0 0 24 24"><path d="M2 9h4l6-5v16l-6-5H2z"/><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path class="loud" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5a10 10 0 0 1 0 14"/><path class="silent" d="m16 9 6 6m0-6-6 6"/></g></svg></button>
         <input id="volume" type="range" min="0" max="100" value="100" aria-label="Volume">
       </div>
-      <p id="playerError" role="status" hidden>Audio unavailable. Check your connection or try another track.</p>
       <div id="triagePanel" aria-live="polite" aria-label="Review tracks and tag the keepers" role="group"></div>
     </div>
   </div>
+  <p id="playerError" role="status" hidden>Audio unavailable. Check your connection or try another track.</p>
   <div id="crate">
-    <div class="crate-head"><h2>Track crate</h2><span id="reviewed"></span></div>
-    <p class="hint">Keep the tracks you want in your set, then tag them. Nothing here changes your files.</p>
+    <div class="crate-head"><h2>Music player</h2><span id="reviewed"></span></div>
+    <p class="hint">Choose a song to hear it. Keep your favorites and tag them by mood.</p>
     <div class="row headings" aria-hidden="true"><span>#</span><span>Track</span><span class="overview">Match region</span><span class="tempo">BPM</span><span class="length">Time</span><span class="result">Fingerprint</span><span>Review</span></div>
     <div id="songList" role="group" aria-label="Full tracks by Matt Pettenato"></div>
-    <a class="more" href="#walkthrough"><span>Would a looped edit pass the fingerprint check?</span><strong>Try a file swap &darr;</strong></a>
+    <a class="more" href="#walkthrough"><span>What if you replace the wrong file?</span><strong>Try a file swap &darr;</strong></a>
   </div>
+</div>
 </section>
 
 <section class="wrap" id="walkthrough">
   <h2>Swap &amp; restore</h2>
-  <p class="sub">Try replacing a radio edit with an extended mix. This simulation uses fictional tracks and generated sounds.</p>
+  <p class="sub">You found the full song, but your playlist has the short version. Try replacing it, then undo the change. This example uses fictional songs.</p>
   <nav class="steps" aria-label="Walkthrough steps">
     <ol id="stepList"></ol>
   </nav>
@@ -127,7 +159,7 @@
   <p class="lede">I built rekordboxaz to manage my DJ library. Before I replace a radio edit, I want to know whether the longer file contains the same recording and whether I can get the original back.</p>
   <dl class="dec">
     <dt>What matched?</dt>
-    <dd>The Python tool runs <code>fpcalc</code> on both files. It slides one sequence of Chromaprint fingerprints across the other to find where they line up. The deck above uses measurements from my three tracks. The browser plays the audio without running the analysis again.</dd>
+    <dd>The Python tool runs <code>fpcalc</code> on both files. It slides one sequence of Chromaprint fingerprints across the other to find where they line up. Find repeats runs a smaller version of that search in your browser. It compares a sample of "Move With Me" with each song on the playlist. The player shows the scores I measured offline for all three tracks.</dd>
     <dt>What can fool it?</dt>
     <dd>A longer file can repeat the same section. The tool checks for reused audio, but a remix built from fragments shorter than its 20-frame window can slip through. That window covers about 2.5 seconds. I listen to uncertain matches before approving them.</dd>
     <dt>What if I change my mind?</dt>
@@ -138,7 +170,7 @@
 </main>
 
 <footer class="wrap foot">
-  <p><strong>rekordboxaz</strong> &nbsp; / &nbsp; Built by Matt Pettenato</p>
+  <p><strong>rekordboxaz</strong> &nbsp; / &nbsp; Built by Matt Pettenato &nbsp; / &nbsp; <a href="https://github.com/mattpettenato/rekordboxaz">View source on GitHub</a></p>
   <p class="fine">Music by Matt Pettenato, created with Suno. The MIT licence covers the code only. The replacement walkthrough uses fictional files and generated sounds.</p>
   <p class="fine">Not affiliated with or endorsed by Pioneer DJ / AlphaTheta, Rekordbox, Spotify or Beatport. Those names are trademarks of their owners.</p>
 </footer>
@@ -146,6 +178,8 @@
 <script src="tracks.js"></script>
 <script src="sleeves.js"></script>
 <script src="audio.js"></script>
+<script src="fingerprints.js"></script>
+<script src="compare.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
