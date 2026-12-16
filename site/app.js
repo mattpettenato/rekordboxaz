@@ -226,7 +226,7 @@
       b.setAttribute('aria-disabled', on ? 'false' : 'true');
       $('.sl', b).textContent = active ? 'Stop' : b.dataset.label;
     }
-    var txt = on ? 'These fictional files use generated loops. Hear the full songs in the crate above.'
+    var txt = on ? 'These fictional files use generated loops. Hear the full songs in the player.'
       : 'Turn on sound to compare the simulated files.';
     var creds = document.querySelectorAll('.credit');
     for (var k = 0; k < creds.length; k++) creds[k].textContent = txt;
@@ -274,14 +274,14 @@
 
   function stepPick() {
     var h = '<h3 class="steptitle">Choose a track</h3>';
-    h += '<p>The audit finds short edits in the library. Pick one of the three tracks with a proposed replacement to check it against the original.</p>';
+    h += '<p>Pick a song with another version available. Next, check whether that version adds any new music.</p>';
     h += cmd(CLI.audit);
     h += '<ul class="tracks">';
     for (var i = 0; i < LIB.length; i++) {
       var t = LIB[i], n = CANDS[t.id] ? CANDS[t.id].length : 0;
       var inner = '<span class="t">' + esc(t.title) + '</span>' +
         '<span class="a">' + esc(t.artist) + ' &middot; ' + esc(t.genre) + ' &middot; ' + mmss(t.ms) + '</span>' +
-        '<span class="f' + (n ? ' has' : '') + '">' + (n ? n + ' candidate' + (n > 1 ? 's' : '') : 'no candidate') + '</span>';
+        '<span class="f' + (n ? ' has' : '') + '">' + (n ? n + ' other version' + (n > 1 ? 's' : '') : 'only version') + '</span>';
       h += '<li>' + (n
         ? '<button type="button" data-pick="' + t.id + '" aria-pressed="' + (t.id === S.trackId) + '">' + inner + '</button>'
         : '<div class="tracks-row">' + inner + '</div>'
@@ -298,8 +298,8 @@
     var extra = c.ms - t.ms;
     var floor = Math.max(ID.EXTRA_MIN_MS, Math.round(ID.EXTRA_MIN_FRAC * t.ms));
 
-    var h = '<h3 class="steptitle">Does the candidate contain this track, and more?</h3>';
-    h += '<p>The quality gate runs first, because a degraded file gives a misleading fingerprint. Then both files are fingerprinted with <code>fpcalc -raw</code> and compared frame by frame: the library file has to appear as one contiguous region inside the candidate, and the candidate has to hold material that region does not explain.</p>';
+    var h = '<h3 class="steptitle">Does the longer version add any music?</h3>';
+    h += '<p>A longer song can be the short version played twice. Choose a file to check whether it contains the original song, adds new music and keeps the sound quality.</p>';
 
     h += '<div class="candrow" role="group" aria-label="Candidate files">';
     for (var i = 0; i < list.length; i++) {
@@ -314,6 +314,11 @@
            'library file  ' + mmss(t.ms), 'candidate  ' + mmss(c.ms)) + '</svg>';
 
     h += '<p style="margin:.9rem 0 0"><span class="verdict ' + result.r + '">' + (result.r === 'uncertain' ? 'review' : result.r) + '</span></p>';
+    h += '<p>' + (result.r === 'confirmed' ? 'This version contains the song and adds new music.' :
+      c.disjoint > 1 ? 'This file plays the same song twice.' :
+      result.r === 'uncertain' ? 'Listen before deciding. The tool could not confirm a match.' :
+      'Keep the original. This version failed a check.') + '</p>';
+    h += '<details><summary>See the technical checks</summary>';
     h += '<p class="rule-line">' + esc(v.why) + '<br><em>quality: ' + esc(q.why) + '</em></p>';
 
     h += '<div class="facts">' +
@@ -330,7 +335,7 @@
     h += '<p class="note">An alignment under ' + ID.ALIGN_REJECT + ' is a different recording outright. ' +
          'A frame pair counts as matching within a Hamming distance of ' + ID.BIT_THRESH +
          ' bits out of 32, and candidate audio counts as reused only inside a contiguous run of at least ' +
-         ID.MIN_REUSE_RUN + ' frames, about 2.5 seconds. Only <code>confirmed</code> is eligible for an automatic swap; <code>uncertain</code> goes to a review queue.</p>';
+         ID.MIN_REUSE_RUN + ' frames, about 2.5 seconds. Only <code>confirmed</code> is eligible for an automatic swap; <code>uncertain</code> goes to a review queue.</p></details>';
 
     h += soundBar([
       { id: t.id, label: 'Play library file' },
@@ -373,7 +378,7 @@
     if (v.r !== 'confirmed') {
       var reason = v.r === 'rejected' ? 'This candidate was rejected.' : 'This candidate needs human review.';
       return h + '<p class="rule-line"><strong>' + reason + '</strong> ' + esc(v.why) +
-        '</p><p>Try the extended mix of Low Ceiling to see a swap.</p>';
+        '</p><p>Go back to Verify and choose the first version of Low Ceiling to try a swap.</p>';
     }
     h += '<p>For this example, assume you approved the match. The tool records the plan, moves the original to <code>_replaced/</code>, then copies the longer version to the same path. Rekordbox keeps the file location. Re-analyze the track after a swap.</p>';
 
@@ -509,6 +514,7 @@
   function markSection() {
     var current = links[0];
     links.forEach(function (link) {
+      if (link.hash === '#triage' && !$('#copies').hidden) return;
       if ($(link.hash).getBoundingClientRect().top <= 130) current = link;
     });
     if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) current = links[links.length - 1];
@@ -526,6 +532,9 @@
   var player = $('#player'), songList = $('#songList'), playerError = $('#playerError');
   var selected = recordings[0];
   var matchPreview = null;
+  var copies = $('#copies'), consolePanel = $('.console');
+  var activeSample = null, reviewSong = null, playlist = [];
+  var endTimer;
 
   var seek = $('#seek'), volume = $('#volume'), deck = $('#deck');
   var playMatch = $('#playMatch'), matchRegion = $('#matchRegion');
@@ -538,6 +547,13 @@
     $('#elapsed').textContent = mmss(seconds * 1000);
     stops[0].setAttribute('offset', progress);
     stops[1].setAttribute('offset', progress);
+    if (activeSample) {
+      var source = sources[activeSample.entry.source];
+      var elapsed = source.track ? seconds :
+        seconds - song.offset + Math.max(0, source.matches - Math.max(1, activeSample.remaining)) * REFERENCE_SECONDS;
+      var fraction = elapsed * 1000 / (source.track || source).ms;
+      $('#files').style.setProperty('--played', Math.max(0, Math.min(100, fraction * 100)) + '%');
+    }
   }
 
   function waveform(levels) {
@@ -552,6 +568,13 @@
     return { start: t.offset / duration, width: REFERENCE_SECONDS / duration };
   }
 
+  function showPressing(t) {
+    $('.pressing').setAttribute('aria-label', 'Play ' + t.title);
+    $('#sleeve').innerHTML = window.RBSleeves[recordings.indexOf(t)];
+    deck.className = t.id;
+    deck.classList.toggle('playing', !player.paused);
+  }
+
   function selectSong(t) {
     selected = t;
     pauseSong();
@@ -562,8 +585,7 @@
     }
     player.setAttribute('aria-label', t.title + ' by ' + t.artist);
     var index = recordings.indexOf(t);
-    $('#sleeve').innerHTML = window.RBSleeves[index];
-    deck.className = t.id;
+    showPressing(t);
     $('#position').textContent = '0' + (index + 1) + ' / 0' + recordings.length;
     $('#recording').innerHTML = '<h1>' + esc(t.title) + '</h1><p>' + esc(t.artist) +
       '<span title="Estimated tempo">~' + t.bpm + ' BPM</span></p>';
@@ -583,7 +605,7 @@
   }
 
   function setMatchPreview(preview) {
-    if (matchPreview) clearTimeout(matchPreview.timer);
+    clearTimeout(endTimer);
     matchPreview = preview;
     playMatch.setAttribute('aria-pressed', String(Boolean(preview)));
     $('#matchAction').textContent = preview ? 'Stop match' : 'Play match';
@@ -595,7 +617,7 @@
   }
 
   function loadSong() {
-    if (!player.hasAttribute('src')) player.src = 'audio/' + selected.id + '.mp3';
+    if (player.error || !player.hasAttribute('src')) player.src = 'audio/' + selected.id + '.mp3';
   }
 
   function playSong() {
@@ -616,17 +638,22 @@
   }
 
   function checkMatchEnd() {
-    if (!matchPreview) return;
-    clearTimeout(matchPreview.timer);
-    var end = matchPreview.end;
+    var clip = activeSample && activeSample.remaining;
+    if (!matchPreview && !clip) return;
+    clearTimeout(endTimer);
+    var end = clip ? selected.offset + REFERENCE_SECONDS : matchPreview.end;
     var remaining = end - player.currentTime;
     if (remaining <= 0) {
+      if (clip && --activeSample.remaining > 0) {
+        player.currentTime = selected.offset;
+        return;
+      }
       pauseSong();
       player.currentTime = end;
       showTime(end);
     } else if (!player.paused && !player.seeking && player.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA &&
                player.playbackRate > 0) {
-      matchPreview.timer = setTimeout(checkMatchEnd, Math.ceil(remaining * 1000 / player.playbackRate));
+      endTimer = setTimeout(checkMatchEnd, Math.ceil(remaining * 1000 / player.playbackRate));
     }
   }
 
@@ -634,6 +661,17 @@
     var playing = !player.paused;
     deck.classList.toggle('playing', playing);
     $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    var coverTitle = selected.title;
+    if (!copies.hidden) {
+      coverTitle = activeSample ? activeSample.entry.name : recordings[0].title;
+      $('#files').querySelectorAll('button').forEach(function (button, i) {
+        var entry = playlist[i];
+        var current = activeSample && activeSample.entry === entry;
+        button.classList.toggle('listening', !!current && playing);
+        $('.verb', button).textContent = current && playing ? 'Pause ' : 'Play ';
+      });
+    }
+    $('.pressing').setAttribute('aria-label', (playing ? 'Pause ' : 'Play ') + coverTitle);
     $('#state').textContent = playing ? 'Now playing' : player.currentTime && !player.ended ? 'Paused' : 'On deck';
     songList.querySelectorAll('button').forEach(function (button, i) {
       var active = recordings[i] === selected;
@@ -646,7 +684,7 @@
   }
 
   player.addEventListener('play', function () {
-    T.live = true;
+    if (copies.hidden) T.live = true;
     playerError.hidden = true;
     window.RBAudio.stop();
     paintPlayback();
@@ -675,13 +713,19 @@
     showTime(seconds);
   });
   $('#play').addEventListener('click', togglePlayback);
+  $('.pressing').addEventListener('click', function () {
+    if (copies.hidden) togglePlayback();
+    else toggleSample(activeSample ? activeSample.entry : playlist.find(function (entry) {
+      return entry.source === 'full';
+    }));
+  });
   playMatch.addEventListener('click', function () {
     if (matchPreview) {
       pauseSong();
       return;
     }
     loadSong();
-    setMatchPreview({ end: selected.offset + REFERENCE_SECONDS, timer: null });
+    setMatchPreview({ end: selected.offset + REFERENCE_SECONDS });
     // Before metadata, currentTime sets the position that playback starts from.
     player.currentTime = selected.offset;
     showTime(selected.offset);
@@ -884,13 +928,21 @@
   });
 
   document.addEventListener('keydown', function (e) {
-    if (!T.live || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
     if ('showPopover' in HTMLElement.prototype && $('[popover]:popover-open')) return;
     var tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'audio' || e.target.isContentEditable) return;
     if (e.target !== document.body && !$('#triage').contains(e.target)) return;
     if ($('#triage').getBoundingClientRect().bottom <= $('header').offsetHeight) return;
     if ((tag === 'button' || tag === 'summary') && (e.key === ' ' || e.key === 'Enter')) return;
+    if (!copies.hidden) {
+      if (activeSample && e.key === ' ') {
+        e.preventDefault();
+        toggleSample(activeSample.entry);
+      }
+      return;
+    }
+    if (!T.live) return;
     var k = e.key.toLowerCase();
     if (e.key === ' ' || e.key === 'Spacebar') {          // play / pause, as in the real UI
       e.preventDefault();
@@ -910,6 +962,156 @@
   });
 
   renderTriage();
+
+  /* Different names can point to the same piece of music. */
+  var song = recordings[0];
+  var region = matchRegionFor(song);
+  var excerpt = song.levels.slice(Math.round(region.start * song.levels.length),
+    Math.round((region.start + region.width) * song.levels.length));
+  var shortMs = REFERENCE_SECONDS * 1000;
+  var sources = {
+    excerpt: { ms: shortMs, levels: excerpt, matches: 1, label: 'Just a part' },
+    loop: { ms: shortMs * 2, levels: excerpt.concat(excerpt), matches: 2, label: 'Same part twice' },
+    full: { track: song, matches: 1, label: 'Full song' },
+    rhythm: { track: recordings[1], matches: 0 },
+    motion: { track: recordings[2], matches: 0 }
+  };
+  var party = [
+    { name: song.title, source: 'excerpt' },
+    { name: recordings[1].title, source: 'rhythm' },
+    { name: 'Recording 07', source: 'loop' },
+    { name: song.title + ' (1)', source: 'excerpt' },
+    { name: recordings[2].title, source: 'motion' },
+    { name: 'Party favorite', source: 'full' }
+  ];
+
+  function toggleSample(entry) {
+    var source = sources[entry.source];
+    var plays = source.track ? 0 : source.matches;
+    if (activeSample && activeSample.entry === entry && (!plays || activeSample.remaining)) {
+      togglePlayback();
+      return;
+    }
+    activeSample = { entry: entry, remaining: plays };
+    selectSong(source.track || song);
+    if (plays) {
+      loadSong();
+      player.currentTime = song.offset;
+    }
+    playSong();
+  }
+
+  $('#files').addEventListener('click', function (event) {
+    var button = event.target.closest('button');
+    if (button) toggleSample(playlist[+button.dataset.entry]);
+  });
+
+  function partyRow(entry, i) {
+    var source = sources[entry.source];
+    var audio = source.track || source;
+    var kept = copies.dataset.stage === 'kept';
+    var matched = !kept && comparison && comparison[entry.source].matches;
+    var mark = kept ? window.RBSleeves[recordings.indexOf(audio)] :
+      matched ? window.RBSleeves[0] : '<span class="sampleNumber">0' + (i + 1) + '</span>';
+    var info = matched ? '<strong>' + source.label + '</strong>' :
+      '<svg class="sampleWave" viewBox="0 0 480 64" preserveAspectRatio="none" aria-hidden="true">' +
+      waveform(audio.levels) + '</svg>';
+    return '<li><button type="button" data-entry="' + i + '" class="' + (matched ? 'sameSong' : '') + '">' +
+      '<span class="sampleMark" aria-hidden="true">' + mark + '</span>' +
+      '<span class="verb">Play </span><span class="sampleName">' + esc(entry.name) + '</span>' + info +
+      '<span class="fileTime">' + mmss(audio.ms) + '</span></button></li>';
+  }
+
+  var comparison;
+  function showCopies(stage) {
+    var kept = stage === 'kept', compared = stage === 'compared';
+    // Keep the full recording at the first occurrence of each song.
+    var keys = kept ? new Set(party.map(function (entry) {
+      return comparison[entry.source].matches ? 'full' : entry.source;
+    })) : null;
+    playlist = kept ? Array.from(keys, function (key) {
+      return { name: sources[key].track.title, source: key };
+    }) : party;
+    if (activeSample && kept !== (copies.dataset.stage === 'kept')) {
+      var key = activeSample.entry.source;
+      var replacement = playlist.find(function (entry) { return entry.source === key; });
+      if (replacement) activeSample.entry = replacement;
+      else {
+        pauseSong();
+        activeSample = null;
+      }
+    }
+    copies.dataset.stage = stage;
+    $('#files').innerHTML = playlist.map(partyRow).join('');
+    paintPlayback();
+    $('#fileCount').textContent = kept ? '3 songs' : '6 entries';
+    $('#compare').hidden = stage !== 'new';
+    $('#keepFull').hidden = !compared;
+    $('#openPlayer').hidden = $('#undo').hidden = !kept;
+    $('#explain').hidden = kept;
+    if (kept) {
+      $('#copyTitle').textContent = 'No more repeats';
+      $('#copyStory').textContent = 'Each song plays once. Tap a cover to listen. All the original files are still there.';
+    } else if (compared) {
+      $('#copyTitle').textContent = 'One song, four times';
+      $('#copyStory').textContent = 'The four highlighted names all play "Move With Me". Only "Party favorite" plays the whole song.';
+    }
+  }
+
+  $('#compare').addEventListener('click', function () {
+    comparison = window.RBFingerprints && window.RBCompare && window.RBCompare(ID);
+    if (!comparison || !Object.keys(sources).every(function (key) {
+      return comparison[key] && comparison[key].matches === sources[key].matches;
+    })) {
+      $('#copyStory').textContent = 'We could not confirm which songs repeat. Your playlist is unchanged.';
+      return;
+    }
+    $('#matchCounts').textContent = '"Recording 07" plays the same 92 seconds twice. "Party favorite" has the whole song. The other two songs are different.';
+    $('#matchCounts').hidden = false;
+    showCopies('compared');
+    $('#keepFull').focus({ preventScroll: true });
+  });
+  $('#keepFull').addEventListener('click', function () {
+    showCopies('kept');
+    $('#files button').focus({ preventScroll: true });
+  });
+  $('#undo').addEventListener('click', function () {
+    showCopies('compared');
+    $('#keepFull').focus({ preventScroll: true });
+  });
+  showCopies('new');
+
+  function showPlayer(open) {
+    if (copies.hidden === open) return;
+    copies.hidden = open;
+    consolePanel.hidden = !open;
+    if (open) {
+      // A cleanup preview must never redirect an unfinished tag to another track.
+      if (reviewSong) selectSong(reviewSong);
+      else if (activeSample && !sources[activeSample.entry.source].track) pauseSong();
+      activeSample = null;
+      showPressing(selected);
+      renderTriage();
+    } else {
+      pauseSong();
+      reviewSong = $('#crate').hidden ? selected : null;
+      $('#openPlayer').textContent = reviewSong ? 'Resume tagging' : 'Open player';
+      showPressing(song);
+      paintPlayback();
+    }
+    markSection();
+  }
+
+  function routeDeck() {
+    if (location.hash === '#triage') showPlayer(true);
+    else if (!location.hash || location.hash === '#cleanup') showPlayer(false);
+  }
+  window.addEventListener('hashchange', routeDeck);
+  routeDeck();
+
+  $('#openPlayer').addEventListener('click', function () {
+    location.hash = 'triage';
+  });
 
   /* ── self-check: the gate's branch order, against the sample data ──── */
   if (location.hash === '#selfcheck') {

@@ -1,19 +1,18 @@
 # rekordboxaz
 
-Library tools for a DJ collection: verifies that a replacement file is the same track by
-Chromaprint fingerprint alignment, swaps it in place with a tested restore, triages tracks in a
-keep/cull UI, and exports Rekordbox playlists. Works on audio files already on disk. Extracted
-from a larger private tool; acquiring audio is out of scope here.
-
-Built for and used on my own DJ library.
+I built rekordboxaz to clean up my DJ library. It helps me find duplicate tracks,
+check whether a longer recording adds new music and undo a file replacement.
 
 **[Try the interactive demo](https://rekordboxaz.netlify.app/)** or open [site/index.html](site/index.html)
-in your browser from a local copy of the repo. Choose **Play match** to hear the highlighted part of a song.
-I compared a 92-second excerpt of each recording with its full track using Chromaprint.
-The page shows those offline measurements. You can also tag tracks for a set and
-simulate a file swap and restore. No Python setup or sign-in required.
+locally. Tap a song to hear it, then choose **Find repeats**. Four entries in the sample
+playlist contain the same music under different names. One plays the same section
+twice. Remove the three extra copies, listen to the result or undo the change.
 
-![The deck playing the matched region of Move With Me, with review controls and three tracks in the crate](docs/crate.png)
+The Python tool works on audio you already have. Its `dedup` command groups files by
+artist and title. The demo uses the audio comparison from the replacement workflow
+to search for a specific passage in the sample playlist. It never opens your library.
+
+![The demo finds four versions of Move With Me and marks the one with the complete song](docs/cleanup.png)
 
 ## What it does
 
@@ -31,6 +30,8 @@ simulate a file swap and restore. No Python setup or sign-in required.
 - **Exports for Rekordbox.** `rekordboxaz xml master` writes one XML covering every playlist in the
   library; `rekordboxaz playlist <url>` orders a playlist from Spotify metadata, and
   `rekordboxaz xml quality` writes a best-quality subset.
+
+![The deck playing the matched region of Move With Me, with review controls and three tracks in the crate](docs/crate.png)
 
 ## The replacement flow
 
@@ -259,8 +260,14 @@ installed, and `pip-audit --strict`. Integration tests that need `ffmpeg` or `fp
 themselves when the binary is absent.
 
 To check the browser demo separately, install Chrome and run `python -m pip install playwright`
-in your development environment. Run `python scripts/check_demo.py` to exercise playback,
-tagging and the simulated swap and restore at phone and desktop widths.
+in your development environment. Run `python scripts/check_demo.py` to exercise the comparison,
+undo, playback, tagging and simulated swap and restore at phone and desktop widths.
+
+To rebuild the demo fingerprints, run `python scripts/build_comparison.py` with ffmpeg and
+fpcalc installed. It takes 92 seconds of "Move With Me" and joins two copies of that section
+to make a longer recording. The Python engine checks the samples and the three full songs.
+The browser searches the fingerprints for that section of "Move With Me". This demonstrates
+one check from the replacement flow. The names and playlist changes are simulated.
 
 What is actually tested, beyond the happy paths:
 
